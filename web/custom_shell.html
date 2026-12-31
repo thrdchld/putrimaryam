@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Putri Maryam">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#1e1233">
+  <title>Cerita Putri Maryam — Petualangan Dongeng 3D</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #1e1233;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      touch-action: none; user-select: none; -webkit-user-select: none;
+    }
+    #canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none; }
+    #loader {
+      position: fixed; inset: 0; z-index: 20;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: radial-gradient(circle at 50% 35%, #3d2163 0%, #1a0f2e 100%);
+      color: #fff6dc; text-align: center; padding: 24px;
+      transition: opacity 0.4s ease;
+    }
+    #loader.hidden { opacity: 0; pointer-events: none; }
+    .title { font-size: clamp(24px, 5vw, 38px); font-weight: 800; color: #ffd86b; margin-bottom: 6px; letter-spacing: 0.5px; }
+    .subtitle { font-size: clamp(14px, 2.5vw, 18px); color: #f5e6c8; margin-bottom: 24px; opacity: 0.92; }
+    .bar-wrap { width: min(360px, 82vw); height: 16px; background: rgba(255,255,255,0.16); border-radius: 999px; overflow: hidden; border: 2px solid #f5c84c; }
+    #bar { width: 0%; height: 100%; background: linear-gradient(90deg, #ff9d2e, #ffe066); transition: width 0.15s ease; }
+    #status-txt { margin-top: 12px; font-size: 14px; color: #ffeab5; }
+    #rotate-hint {
+      display: none; position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+      z-index: 30; background: rgba(26, 15, 46, 0.92); color: #ffe8a3;
+      border: 2px solid #f5c84c; border-radius: 14px; padding: 10px 16px;
+      font-size: 13px; text-align: center; max-width: 90vw;
+      align-items: center; gap: 10px;
+    }
+    #rotate-hint button {
+      background: #f5a623; color: #1e1233; border: none; border-radius: 8px;
+      padding: 4px 10px; font-weight: 700; cursor: pointer;
+    }
+    @media (max-width: 768px) and (orientation: portrait) {
+      #rotate-hint.active { display: flex; }
+    }
+  </style>
+  $GODOT_HEAD_INCLUDE
+</head>
+<body>
+  <canvas id="canvas">Browser kamu belum mendukung Canvas HTML5 / WebGL 2.</canvas>
+  <div id="loader">
+    <div class="title">CERITA PUTRI MARYAM</div>
+    <div class="subtitle">Menyiapkan Buku Dongeng 3D...</div>
+    <div class="bar-wrap"><div id="bar"></div></div>
+    <div id="status-txt">Memuat aset petualangan...</div>
+  </div>
+  <div id="rotate-hint" class="active">
+    <span>Putar HP ke posisi mendatar (lanskap) agar petualangan lebih lega!</span>
+    <button onclick="document.getElementById('rotate-hint').classList.remove('active')">OK</button>
+  </div>
+  <script src="$GODOT_URL"></script>
+  <script>
+    const GODOT_CONFIG = $GODOT_CONFIG;
+    const engine = new Engine(GODOT_CONFIG);
+    const bar = document.getElementById('bar');
+    const statusTxt = document.getElementById('status-txt');
+    const loader = document.getElementById('loader');
+    engine.startGame({
+      onProgress: function (current, total) {
+        if (total > 0) {
+          const pct = Math.min(100, Math.round((current / total) * 100));
+          bar.style.width = pct + '%';
+          statusTxt.textContent = 'Memuat buku dongeng... ' + pct + '%';
+        }
+      }
+    }).then(() => {
+      loader.classList.add('hidden');
+      setTimeout(() => loader.remove(), 450);
+    }).catch((err) => {
+      statusTxt.textContent = 'Gagal memuat game: ' + (err.message || err);
+    });
+  </script>
+</body>
+</html>

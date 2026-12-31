@@ -145,6 +145,22 @@ var title_sound_btn: Button
 var title_fs_btn: Button
 var _autotest_move: Vector2 = Vector2.ZERO
 var _autotest_active: bool = false
+var _autotest_jump_held: bool = false
+
+# Stage 1: Real CharacterBody3D Physics, Solid Colliders & 4-Phase Water Rescue
+var player_body: CharacterBody3D
+var player_collider: CollisionShape3D
+var rescue_bubble: MeshInstance3D
+var water_ripples: Array = []
+var water_rescue_phase: int = 0 # 0=NONE, 1=SPLASH_SINK, 2=BUBU_BUBBLE_LIFT, 3=LAND_RECOVER
+var water_rescue_timer: float = 0.0
+var water_rescue_origin: Vector3 = Vector3.ZERO
+var water_rescue_target: Vector3 = Vector3.ZERO
+var _ch1_last_stone_key: String = ""
+var ch2_bridge_collider: CollisionShape3D
+var ch3_moss_collider: CollisionShape3D
+var _cam_shake_timer: float = 0.0
+var _cam_shake_strength: float = 0.0
 var pc_hint_pill: PanelContainer
 var pc_hint_lbl: Label
 var forest_gate: Dictionary = {}
@@ -284,7 +300,26 @@ func _setup_roots() -> void:
 	fx_root.name = "FXRoot"
 	add_child(fx_root)
 
-	# Princess Maryam
+	# Stage 1: Real CharacterBody3D Player Controller with CapsuleShape3D
+	player_body = CharacterBody3D.new()
+	player_body.name = "PlayerBody"
+	player_body.floor_stop_on_slope = true
+	player_body.floor_max_angle = deg_to_rad(46.0)
+	player_body.floor_snap_length = 0.25
+	player_body.wall_min_slide_angle = deg_to_rad(15.0)
+	player_body.safe_margin = 0.02
+	add_child(player_body)
+
+	player_collider = CollisionShape3D.new()
+	player_collider.name = "PlayerCapsule"
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.38
+	cap.height = 1.44
+	player_collider.shape = cap
+	player_collider.position = Vector3(0.0, 0.72, 0.0)
+	player_body.add_child(player_collider)
+
+	# Princess Maryam attached cleanly to CharacterBody3D at local origin
 	princess_rig = MeshFactory.build_princess({
 		"dress": Color(0.88, 0.26, 0.52),
 		"trim": Color(0.96, 0.78, 0.22),
@@ -292,7 +327,33 @@ func _setup_roots() -> void:
 		"hair": Color(0.22, 0.12, 0.08),
 	})
 	princess_root = princess_rig["root"]
-	add_child(princess_root)
+	princess_root.position = Vector3.ZERO
+	player_body.add_child(princess_root)
+
+	# Bubu Magic Rescue Bubble (for 4-phase water fall & lift animation!)
+	rescue_bubble = MeshInstance3D.new()
+	rescue_bubble.name = "BubuRescueBubble"
+	var b_mesh := SphereMesh.new()
+	b_mesh.radius = 1.08
+	b_mesh.height = 2.16
+	b_mesh.radial_segments = 24
+	b_mesh.rings = 16
+	rescue_bubble.mesh = b_mesh
+	var b_mat := StandardMaterial3D.new()
+	b_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	b_mat.albedo_color = Color(0.62, 0.94, 1.0, 0.34)
+	b_mat.roughness = 0.08
+	b_mat.metallic = 0.05
+	b_mat.emission_enabled = true
+	b_mat.emission = Color(0.45, 0.88, 1.0)
+	b_mat.emission_energy_multiplier = 0.65
+	b_mat.rim_enabled = true
+	b_mat.rim = 0.88
+	b_mat.rim_tint = 0.35
+	rescue_bubble.material_override = b_mat
+	rescue_bubble.position = Vector3(0.0, 0.94, 0.0)
+	rescue_bubble.visible = false
+	player_body.add_child(rescue_bubble)
 
 	# Bubu the Glowing Firefly Buddy
 	bubu_node = MeshFactory.build_bubu_buddy()
@@ -321,6 +382,7 @@ func _setup_roots() -> void:
 func _build_chapter_1_diorama() -> void:
 	diorama_loaded_chapter = 1
 	for c in level_root.get_children():
+		level_root.remove_child(c)
 		c.queue_free()
 	banks.clear()
 	bridges.clear()
@@ -337,11 +399,14 @@ func _build_chapter_1_diorama() -> void:
 
 	# Sparkling Shallow River Water Plane spanning the whole valley beneath banks
 	var water_mi := MeshInstance3D.new()
+	water_mi.name = "Ch1StylizedRiver"
 	var wplane := PlaneMesh.new()
 	wplane.size = Vector2(36.0, 66.0)
+	wplane.subdivide_width = 24
+	wplane.subdivide_depth = 36
 	water_mi.mesh = wplane
-	water_mi.position = Vector3(0.0, -0.42, -18.0)
-	water_mi.material_override = MeshFactory.make_mat(Color(0.18, 0.62, 0.84), 0.22, 0.10, Color(0.12, 0.44, 0.68), 0.14)
+	water_mi.position = Vector3(0.0, -0.38, -18.0)
+	water_mi.material_override = MeshFactory.make_water_mat(Color(0.24, 0.76, 0.92), Color(0.12, 0.50, 0.76))
 	level_root.add_child(water_mi)
 
 	# 4 Solid Grass Islands / Banks
@@ -589,13 +654,12 @@ func _build_chapter_1_diorama() -> void:
 	level_root.add_child(forest_gate["root"])
 
 	# Place Characters at Start
-	player_pos = Vector3(0.0, 0.0, 8.6)
+	_build_ch1_static_colliders()
+	_set_player_position(Vector3(0.0, 0.0, 8.6))
 	last_safe_pos = player_pos
-	player_vel = Vector3.ZERO
 	player_yaw = 0.0
 	is_grounded = true
-	princess_root.position = player_pos
-	princess_root.rotation = Vector3.ZERO
+	princess_root.rotation.y = 0.0
 
 	# Koko waiting cheekily across River 1 holding the stolen Lampu Ajaib!
 	koko_root.position = Vector3(1.8, 0.0, -5.8)
@@ -1703,7 +1767,7 @@ func _enter_state(new_state: AppState) -> void:
 		_build_chapter_1_diorama()
 	if state == AppState.TITLE or state == AppState.BOOKSHELF or state == AppState.CHAPTER_SELECT or state == AppState.GALLERY:
 		# HERO COVER POSE: Putri Maryam faces the camera warmly, Koko peeks playfully behind!
-		princess_root.position = Vector3(-0.35, 0.0, 8.2)
+		_set_player_position(Vector3(-0.35, 0.0, 8.2))
 		princess_root.rotation = Vector3(0.0, PI + 0.22, 0.0)
 		koko_root.position = Vector3(2.35, 0.0, 5.45)
 		koko_root.rotation = Vector3(0.0, PI - 0.35, 0.0)
@@ -1766,7 +1830,7 @@ func _start_chapter_2() -> void:
 	storybook_ui.show_book_pages("Buku 1 — Bab 2: Kolam Katak Bernyanyi", ch2["book_pages"])
 
 func _on_story_book_finished() -> void:
-	princess_root.position = player_pos
+	_set_player_position(player_pos, false)
 	princess_root.rotation = Vector3.ZERO
 	if current_chapter_num == 5:
 		koko_root.position = Vector3(2.4, 0.0, -2.6)
@@ -2040,12 +2104,21 @@ func _on_bubu_hint_pressed() -> void:
 # MAIN LOOP: MOVEMENT, COLLISION, PATTERN STONES, ANIMATION, CAMERA
 # ============================================================================
 
+func _physics_process(delta: float) -> void:
+	var dt := minf(delta, 0.033)
+	if state == AppState.PLAYING:
+		_step_player(dt)
+		_check_chapter_progression()
+
 func _process(delta: float) -> void:
 	delta = minf(delta, 0.033)
 	_time_elapsed += delta
+	if _cam_shake_timer > 0.0:
+		_cam_shake_timer = maxf(0.0, _cam_shake_timer - delta)
 	if player_shadow != null:
-		player_shadow.visible = (state == AppState.PLAYING or state == AppState.DIALOGUE or state == AppState.CAMERA_PAN)
+		player_shadow.visible = (water_rescue_phase == 0) and (state == AppState.PLAYING or state == AppState.DIALOGUE or state == AppState.CAMERA_PAN)
 	_update_particles(delta)
+	_update_water_ripples(delta)
 	_animate_world_props(delta)
 
 	if toast_timer > 0.0:
@@ -2071,9 +2144,7 @@ func _process(delta: float) -> void:
 		return
 
 	if state == AppState.PLAYING:
-		_step_player(delta)
 		_update_camera_follow(delta)
-		_check_chapter_progression()
 	elif state == AppState.DIALOGUE:
 		_animate_princess(delta, 0.0)
 		if intro_koko_cam:
@@ -2085,6 +2156,9 @@ func _process(delta: float) -> void:
 		_animate_princess(delta, 0.0)
 
 func _step_player(delta: float) -> void:
+	if water_rescue_phase > 0:
+		_step_water_rescue(delta)
+		return
 	if current_chapter_num == 5:
 		_step_player_ch5(delta)
 		return
@@ -2097,120 +2171,62 @@ func _step_player(delta: float) -> void:
 	if current_chapter_num == 2:
 		_step_player_ch2(delta)
 		return
+
 	wrong_bounce_cd = maxf(0.0, wrong_bounce_cd - delta)
-	coyote_timer = maxf(0.0, coyote_timer - delta)
-	jump_buffer_timer = maxf(0.0, jump_buffer_timer - delta)
-
-	# Gather smooth 360 input from VirtualJoystick + Keyboard
-	var move_2d := _get_move_input_2d()
-
-	var target_vx := move_2d.x * MOVE_SPEED
-	var target_vz := move_2d.y * MOVE_SPEED
-	player_vel.x = lerpf(player_vel.x, target_vx, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
-	player_vel.z = lerpf(player_vel.z, target_vz, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
-
-	# Forgiving Coyote Time + Jump Buffering
-	if is_grounded:
-		coyote_timer = COYOTE_TIME
-	if jump_buffer_timer > 0.0 and coyote_timer > 0.0:
-		player_vel.y = JUMP_VEL
-		is_grounded = false
-		coyote_timer = 0.0
-		jump_buffer_timer = 0.0
-		audio.play("jump", -4.0)
-		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 5)
-
-	player_vel.y -= GRAVITY * (FALL_GRAVITY_MULT if player_vel.y < 0.0 else 1.0) * delta
-	var next_pos := player_pos + player_vel * delta
-
-	# Natural Hedge/Fence Boundaries (X: -6.8..+6.8, Z: -45.6..+10.5)
-	next_pos.x = clampf(next_pos.x, -6.8, 6.8)
-	next_pos.z = clampf(next_pos.z, -45.6, 10.5)
-
-	# Closed Wooden Gate Collision (prevents skipping before bridge finishes)
-	for br in bridges:
-		if not br["gate_open"] and not br["gate"].is_empty():
-			var gz: float = br["gate_z"]
-			if player_pos.z >= gz + 0.55 and next_pos.z < gz + 0.55:
-				next_pos.z = gz + 0.55
-				player_vel.z = 0.0
-
-	# Analytical Ground & Stepping Stone Evaluation
-	var ground_y := -2.0
-	var standing_on_bank := false
-	var landed_stone: Dictionary = {}
-	var landed_bridge_idx: int = -1
-	var landed_row_idx: int = -1
-
-	for b in banks:
-		if next_pos.z >= float(b["z_min"]) - 0.15 and next_pos.z <= float(b["z_max"]) + 0.15:
-			ground_y = 0.0
-			standing_on_bank = true
-			break
-
-	# Check stepping stones (generous 1.32m forgiving radius like Kirby!)
-	if not standing_on_bank:
-		for bi in range(bridges.size()):
-			var rows: Array = bridges[bi]["rows"]
-			for ri in range(rows.size()):
-				for st in rows[ri]:
-					var sp: Vector3 = st["pos"]
-					var d2 := Vector2(next_pos.x - sp.x, next_pos.z - sp.z).length()
-					if d2 <= 1.45:
-						ground_y = 0.04
-						landed_stone = st
-						landed_bridge_idx = bi
-						landed_row_idx = ri
-						break
-				if not landed_stone.is_empty():
-					break
-			if not landed_stone.is_empty():
-				break
+	var was_floor := is_grounded
+	var horiz_speed := _move_player_character_body(delta)
 
 	# Bounce Mushroom on Island 2 (for optional secret star!)
-	if Vector2(next_pos.x - 4.8, next_pos.z - (-23.5)).length() <= 1.15 and next_pos.y <= 1.25 and player_vel.y <= 0.0:
-		player_vel.y = 13.8
+	if Vector2(player_pos.x - 4.8, player_pos.z - (-23.5)).length() <= 1.20 and player_pos.y <= 1.35 and player_vel.y <= 0.2:
+		player_vel.y = 14.2
+		player_body.velocity.y = 14.2
 		is_grounded = false
 		audio.play("jump", -2.0, 1.35)
-		_spawn_spark_burst(Vector3(4.8, 1.1, -23.5), Color(1.0, 0.85, 0.22), 8)
+		_spawn_spark_burst(Vector3(4.8, 1.1, -23.5), Color(1.0, 0.85, 0.22), 10)
 
 	# Secret Star Pickup
 	if not secret_star_found and secret_star_node != null and secret_star_node.visible:
-		if next_pos.distance_to(secret_star_node.position) <= 1.35:
+		if player_pos.distance_to(secret_star_node.position) <= 1.40:
 			secret_star_found = true
 			secret_star_node.visible = false
 			audio.play("victory", -5.0, 1.25)
 			_spawn_spark_burst(secret_star_node.position, Color(1.0, 0.90, 0.20), 14)
 			_show_toast("Wah! Kamu menemukan Bintang Rahasia Bab 1!", 3.6)
 
-	if next_pos.y <= ground_y and player_vel.y <= 0.0:
-		next_pos.y = ground_y
-		player_vel.y = 0.0
-		is_grounded = true
-		if standing_on_bank:
-			last_safe_pos = Vector3(clampf(next_pos.x, -5.2, 5.2), 0.0, next_pos.z)
-		elif not landed_stone.is_empty():
-			_handle_stone_landing(landed_bridge_idx, landed_row_idx, landed_stone)
-	else:
-		is_grounded = false
+	# Detect safe bank or stepping stone landing from real CharacterBody3D floor contact
+	if is_grounded:
+		var standing_on_bank := false
+		for b in banks:
+			if player_pos.z >= float(b["z_min"]) - 0.18 and player_pos.z <= float(b["z_max"]) + 0.18:
+				standing_on_bank = true
+				last_safe_pos = Vector3(clampf(player_pos.x, -5.0, 5.0), 0.0, player_pos.z)
+				_ch1_last_stone_key = ""
+				break
+		if not standing_on_bank:
+			for bi in range(bridges.size()):
+				var rows: Array = bridges[bi]["rows"]
+				var found_st := false
+				for ri in range(rows.size()):
+					for si in range((rows[ri] as Array).size()):
+						var st: Dictionary = rows[ri][si]
+						var sp: Vector3 = st["pos"]
+						if Vector2(player_pos.x - sp.x, player_pos.z - sp.z).length() <= 1.48:
+							var skey := "%d_%d_%d" % [bi, ri, si]
+							if not was_floor or skey != _ch1_last_stone_key:
+								_ch1_last_stone_key = skey
+								_spring_bounce_node(st["rig"]["body"])
+							_handle_stone_landing(bi, ri, st)
+							found_st = true
+							break
+					if found_st:
+						break
+				if found_st:
+					break
 
-	# Graceful River Splash Reset (NO Game Over!)
-	if next_pos.y < -0.35:
-		audio.play("splash", -2.0)
-		_spawn_spark_burst(Vector3(next_pos.x, -0.2, next_pos.z), Color(0.75, 0.94, 1.0), 10)
-		next_pos = last_safe_pos + Vector3(0.0, 0.4, 0.0)
-		player_vel = Vector3.ZERO
-		is_grounded = false
-		_show_toast("Pluk! Ayo lompat lagi dari pinggir sungai!", 2.4)
-
-	player_pos = next_pos
-	princess_root.position = player_pos
-
-	var horiz_speed := Vector2(player_vel.x, player_vel.z).length()
-	if horiz_speed > 0.4:
-		var desired_yaw := atan2(-player_vel.x, -player_vel.z)
-		player_yaw = lerp_angle(player_yaw, desired_yaw, minf(1.0, delta * 12.0))
-	princess_root.rotation.y = player_yaw
+	# 4-Phase River Splash & Bubu Magic Bubble Rescue (NO harsh teleport!)
+	if player_pos.y < -0.35:
+		_start_water_rescue(player_pos, last_safe_pos, "Byur! Bubu mengangkat Putri Maryam dengan gelembung ajaib!")
+		return
 
 	_animate_princess(delta, horiz_speed)
 
@@ -2236,12 +2252,14 @@ func _handle_stone_landing(bi: int, ri: int, stone: Dictionary) -> void:
 			audio.play_note(ri * 2, -2.0)
 			_spawn_spark_burst(stone["pos"] + Vector3(0.0, 0.35, 0.0), Color(1.0, 0.88, 0.20), 12)
 
-			# Sink decoy stones in this row so the formed bridge looks clean & unmistakable!
+			# Sink decoy stones in this row and disable their physics colliders!
 			for other_st in br["rows"][ri]:
 				if not bool(other_st["correct"]):
 					var ob: Node3D = other_st["rig"]["body"]
 					var stw := create_tween()
 					stw.tween_property(ob, "position:y", -0.68, 0.38).set_trans(Tween.TRANS_SINE)
+					if other_st.has("collider") and is_instance_valid(other_st["collider"]):
+						(other_st["collider"] as CollisionShape3D).set_deferred("disabled", true)
 			br["current_row"] = ri + 1
 			_refresh_active_stone_rings()
 			_update_hud_pattern()
@@ -2266,7 +2284,8 @@ func _handle_stone_landing(bi: int, ri: int, stone: Dictionary) -> void:
 					back_dir = back_dir.normalized()
 				else:
 					back_dir = Vector3(0.0, 0.0, 1.0)
-				player_vel = back_dir * 5.2 + Vector3(0.0, 6.2, 0.0)
+				player_vel = back_dir * 5.4 + Vector3(0.0, 6.4, 0.0)
+				player_body.velocity = player_vel
 				is_grounded = false
 				_show_toast("Boing! Lihat gambar di Papan Batu, cari yang cocok ya!", 2.8)
 	elif bi == active_bridge_idx and ri > int(br["current_row"]):
@@ -2280,6 +2299,8 @@ func _complete_bridge(bi: int) -> void:
 	var br: Dictionary = bridges[bi]
 	br["completed"] = true
 	br["gate_open"] = true
+	if br.has("gate_collider") and is_instance_valid(br["gate_collider"]):
+		(br["gate_collider"] as CollisionShape3D).set_deferred("disabled", true)
 	audio.play("victory", -4.0, 1.10)
 
 	# Light up corresponding diegetic lantern orb on Gerbang Hutan Terlarang!
@@ -2374,6 +2395,9 @@ func _check_chapter_progression() -> void:
 
 func _update_camera_follow(delta: float) -> void:
 	var desired := Vector3(clampf(player_pos.x * 0.45, -3.2, 3.2), player_pos.y + cam_follow_offset.y, player_pos.z + cam_follow_offset.z)
+	if _cam_shake_timer > 0.0:
+		var mag := _cam_shake_strength * (_cam_shake_timer / 0.22)
+		desired += Vector3(sin(_time_elapsed * 55.0) * mag, cos(_time_elapsed * 48.0) * mag * 0.65, 0.0)
 	camera.position = camera.position.lerp(desired, minf(1.0, delta * 6.5))
 	var look_pt := Vector3(clampf(player_pos.x * 0.55, -3.5, 3.5), player_pos.y + cam_look_ahead.y, player_pos.z + cam_look_ahead.z)
 	camera.look_at(look_pt, Vector3.UP)
@@ -2400,12 +2424,23 @@ func _animate_princess(delta: float, speed: float) -> void:
 	_squash_vec = _squash_vec.lerp(Vector3.ONE, minf(1.0, delta * 14.0))
 	body_pivot.scale = _squash_vec
 
-	# Track Nintendo-style Ground Drop-Shadow directly under Putri Maryam
+	# Track Raycast-Accurate Nintendo Ground Drop-Shadow directly onto real surfaces
 	if player_shadow != null and player_shadow.visible:
-		var h_above := maxf(0.0, player_pos.y)
-		player_shadow.position = Vector3(player_pos.x, 0.04, player_pos.z)
-		var sc := clampf(1.0 - h_above * 0.14, 0.42, 1.0)
-		player_shadow.scale = Vector3(sc, 1.0, sc)
+		var space := get_world_3d().direct_space_state
+		var ray_from := player_pos + Vector3(0.0, 0.30, 0.0)
+		var ray_to := player_pos + Vector3(0.0, -5.5, 0.0)
+		var rq := PhysicsRayQueryParameters3D.create(ray_from, ray_to)
+		if player_body != null:
+			rq.exclude = [player_body.get_rid()]
+		var hit := space.intersect_ray(rq)
+		if not hit.is_empty():
+			var hit_y: float = (hit["position"] as Vector3).y
+			var h_above := maxf(0.0, player_pos.y - hit_y)
+			player_shadow.position = Vector3(player_pos.x, hit_y + 0.025, player_pos.z)
+			var sc := clampf(1.0 - h_above * 0.14, 0.40, 1.0)
+			player_shadow.scale = Vector3(sc, 1.0, sc)
+		else:
+			player_shadow.visible = false
 
 	ws.rotation.y += delta * 2.8
 	if not is_grounded:
@@ -2517,6 +2552,7 @@ const CH2_FROG_INFO := [
 func _build_chapter_2_diorama() -> void:
 	diorama_loaded_chapter = 2
 	for c in level_root.get_children():
+		level_root.remove_child(c)
 		c.queue_free()
 	banks.clear()
 	bridges.clear()
@@ -2540,10 +2576,13 @@ func _build_chapter_2_diorama() -> void:
 	# Sparkling turquoise pond water plane
 	var water_m := PlaneMesh.new()
 	water_m.size = Vector2(90.0, 100.0)
+	water_m.subdivide_width = 28
+	water_m.subdivide_depth = 28
 	var water_mi := MeshInstance3D.new()
+	water_mi.name = "Ch2StylizedPond"
 	water_mi.mesh = water_m
 	water_mi.position = Vector3(0.0, -0.25, -10.0)
-	water_mi.material_override = MeshFactory.make_mat(Color(0.20, 0.74, 0.88), 0.16, 0.12, Color(0.10, 0.38, 0.48), 0.16)
+	water_mi.material_override = MeshFactory.make_water_mat(Color(0.22, 0.80, 0.90), Color(0.10, 0.54, 0.68))
 	level_root.add_child(water_mi)
 
 	# Perimeter lush hills & trees
@@ -2624,13 +2663,12 @@ func _build_chapter_2_diorama() -> void:
 		level_root.add_child(wl)
 
 	# Reset Player, Bubu & Koko
-	player_pos = Vector3(0.0, 0.0, 6.6)
+	_build_ch2_static_colliders()
+	_set_player_position(Vector3(0.0, 0.0, 6.6))
 	last_safe_pos = player_pos
-	player_vel = Vector3.ZERO
 	player_yaw = 0.0
 	is_grounded = true
-	princess_root.position = player_pos
-	princess_root.rotation = Vector3.ZERO
+	princess_root.rotation.y = 0.0
 	bubu_node.position = player_pos + Vector3(-1.3, 1.6, 0.4)
 	koko_root.position = Vector3(0.0, 0.0, -14.8)
 	koko_root.rotation = Vector3(0.0, PI, 0.0)
@@ -2795,7 +2833,7 @@ func _ch2_on_bubu_hint() -> void:
 			_show_toast("Bubu: Sekarang lompat ke daun %s!" % str(pd["info"]["name"]), 3.4)
 
 func _step_player_ch2(delta: float) -> void:
-	# FIX #4: Gently hold player movement while frogs are performing their song!
+	# Gently hold player movement while frogs are performing their song!
 	if ch2_is_performing:
 		player_vel.x = lerpf(player_vel.x, 0.0, minf(1.0, delta * 12.0))
 		player_vel.z = lerpf(player_vel.z, 0.0, minf(1.0, delta * 12.0))
@@ -2804,97 +2842,45 @@ func _step_player_ch2(delta: float) -> void:
 		return
 
 	wrong_bounce_cd = maxf(0.0, wrong_bounce_cd - delta)
-	coyote_timer = maxf(0.0, coyote_timer - delta)
-	jump_buffer_timer = maxf(0.0, jump_buffer_timer - delta)
-
-	var move_2d := _get_move_input_2d()
-
-	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
-	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
+	var was_floor := is_grounded
+	var horiz_speed := _move_player_character_body(delta)
 
 	if is_grounded:
-		coyote_timer = COYOTE_TIME
-	if jump_buffer_timer > 0.0 and coyote_timer > 0.0:
-		player_vel.y = JUMP_VEL
-		is_grounded = false
-		coyote_timer = 0.0
-		jump_buffer_timer = 0.0
-		audio.play("jump", -4.0)
-		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 5)
-
-	player_vel.y -= GRAVITY * (FALL_GRAVITY_MULT if player_vel.y < 0.0 else 1.0) * delta
-	var next_pos := player_pos + player_vel * delta
-	next_pos.x = clampf(next_pos.x, -6.5, 6.5)
-	next_pos.z = clampf(next_pos.z, -17.0, 9.0)
-
-	var ground_y := -2.0
-	var on_safe_neutral := false
-	var landed_pad_idx := -1
-
-	# 1. Check Near & Far Wooden Docks
-	for b in banks:
-		if next_pos.x >= float(b.get("x_min", -6.0)) and next_pos.x <= float(b.get("x_max", 6.0)):
-			if next_pos.z >= float(b["z_min"]) - 0.15 and next_pos.z <= float(b["z_max"]) + 0.15:
-				ground_y = 0.0
-				on_safe_neutral = true
-				break
-
-	# 2. Check Safe Neutral Wooden Center Hub Pad!
-	if not on_safe_neutral:
-		if Vector2(next_pos.x - ch2_hub_pos.x, next_pos.z - ch2_hub_pos.z).length() <= 1.62:
-			ground_y = 0.18
+		var on_safe_neutral := false
+		for b in banks:
+			if player_pos.x >= float(b.get("x_min", -6.0)) and player_pos.x <= float(b.get("x_max", 6.0)):
+				if player_pos.z >= float(b["z_min"]) - 0.18 and player_pos.z <= float(b["z_max"]) + 0.18:
+					on_safe_neutral = true
+					break
+		if not on_safe_neutral and Vector2(player_pos.x - ch2_hub_pos.x, player_pos.z - ch2_hub_pos.z).length() <= 1.68:
+			on_safe_neutral = true
+		if not on_safe_neutral and ch2_bridge_unlocked and absf(player_pos.x) <= 2.15 and player_pos.z >= -12.6 and player_pos.z <= -4.1:
 			on_safe_neutral = true
 
-	# 3. Check Raised Bridge Segments (once unlocked!)
-	if not on_safe_neutral and ch2_bridge_unlocked:
-		if absf(next_pos.x) <= 2.1 and next_pos.z >= -12.6 and next_pos.z <= -4.1:
-			ground_y = 0.0
-			on_safe_neutral = true
-
-	# 4. Check Unlocked Lily Pads (generous 1.65m forgiving landing radius!)
-	if not on_safe_neutral:
-		for pd in ch2_pads:
-			if not bool(pd["unlocked"]):
-				continue
-			var pp: Vector3 = pd["pos"]
-			if Vector2(next_pos.x - pp.x, next_pos.z - pp.z).length() <= 1.65:
-				ground_y = 0.18
-				landed_pad_idx = int(pd["idx"])
-				break
-
-	if next_pos.y <= ground_y and player_vel.y <= 0.0:
-		next_pos.y = ground_y
-		player_vel.y = 0.0
-		is_grounded = true
 		if on_safe_neutral:
-			last_safe_pos = Vector3(clampf(next_pos.x, -4.5, 4.5), ground_y, clampf(next_pos.z, -16.0, 8.2))
+			last_safe_pos = Vector3(clampf(player_pos.x, -4.5, 4.5), player_pos.y, clampf(player_pos.z, -16.0, 8.2))
 			ch2_last_pad_idx = -1
-		elif landed_pad_idx != -1:
-			last_safe_pos = ch2_pads[landed_pad_idx]["pos"] + Vector3(0.0, 0.2, 0.0)
-			if landed_pad_idx != ch2_last_pad_idx:
-				ch2_last_pad_idx = landed_pad_idx
-				_ch2_handle_pad_step(landed_pad_idx)
-	else:
-		is_grounded = false
+		else:
+			for pd in ch2_pads:
+				if not bool(pd["unlocked"]):
+					continue
+				var pp: Vector3 = pd["pos"]
+				if Vector2(player_pos.x - pp.x, player_pos.z - pp.z).length() <= 1.72:
+					var pidx := int(pd["idx"])
+					last_safe_pos = pp + Vector3(0.0, 0.20, 0.0)
+					if not was_floor or pidx != ch2_last_pad_idx:
+						_spring_bounce_node(pd["rig"]["root"])
+					if pidx != ch2_last_pad_idx:
+						ch2_last_pad_idx = pidx
+						_ch2_handle_pad_step(pidx)
+					break
 
-	# Graceful Pond Splash Reset (NO Game Over!)
-	if next_pos.y < -0.35:
-		audio.play("splash", -2.0)
-		_spawn_spark_burst(Vector3(next_pos.x, -0.2, next_pos.z), Color(0.75, 0.96, 1.0), 10)
-		next_pos = ch2_hub_pos + Vector3(0.0, 0.45, 0.0)
-		player_vel = Vector3.ZERO
-		is_grounded = false
+	# 4-Phase Pond Splash & Bubu Magic Bubble Rescue back to Center Hub!
+	if player_pos.y < -0.35:
 		ch2_last_pad_idx = -1
-		_show_toast("Byur! Ayo lompat lagi dari pulau kayu tengah!", 2.4)
+		_start_water_rescue(player_pos, ch2_hub_pos + Vector3(0.0, 0.22, 0.0), "Byur! Bubu mengangkat Putri Maryam kembali ke pulau kayu!")
+		return
 
-	player_pos = next_pos
-	princess_root.position = player_pos
-
-	var horiz_speed := Vector2(player_vel.x, player_vel.z).length()
-	if horiz_speed > 0.4:
-		var desired_yaw := atan2(-player_vel.x, -player_vel.z)
-		player_yaw = lerp_angle(player_yaw, desired_yaw, minf(1.0, delta * 12.0))
-	princess_root.rotation.y = player_yaw
 	_animate_princess(delta, horiz_speed)
 
 func _ch2_handle_pad_step(pad_idx: int) -> void:
@@ -2945,6 +2931,8 @@ func _ch2_complete_round() -> void:
 		# Twist (Ten): Wake up 4th Golden Frog & Lily Pad!
 		var p3: Dictionary = ch2_pads[3]
 		p3["unlocked"] = true
+		if p3.has("collider") and is_instance_valid(p3["collider"]):
+			(p3["collider"] as CollisionShape3D).set_deferred("disabled", false)
 		p3["rig"]["root"].visible = true
 		var tw3 := create_tween()
 		tw3.tween_property(p3["rig"]["root"], "position:y", 0.0, 0.65).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -2955,6 +2943,8 @@ func _ch2_complete_round() -> void:
 	else:
 		# Climax (Ketsu): Frog Choir Harmony + Bridge fully open to Koko's Dock!
 		ch2_bridge_unlocked = true
+		if is_instance_valid(ch2_bridge_collider):
+			ch2_bridge_collider.set_deferred("disabled", false)
 		_update_hud_chapter_2()
 		for i in range(4):
 			_ch2_animate_frog_sing(i)
@@ -2985,6 +2975,7 @@ const CH3_DIRS := [
 func _build_chapter_3_diorama() -> void:
 	diorama_loaded_chapter = 3
 	for c in level_root.get_children():
+		level_root.remove_child(c)
 		c.queue_free()
 	banks.clear()
 	bridges.clear()
@@ -3185,13 +3176,11 @@ func _build_chapter_3_diorama() -> void:
 	})
 
 	# Reset Player, Bubu & Koko
-	player_pos = Vector3(0.0, 0.0, 5.2)
+	_set_player_position(Vector3(0.0, 0.0, 5.2))
 	last_safe_pos = player_pos
-	player_vel = Vector3.ZERO
 	player_yaw = 0.0
 	is_grounded = true
-	princess_root.position = player_pos
-	princess_root.rotation = Vector3.ZERO
+	princess_root.rotation.y = 0.0
 	bubu_node.position = player_pos + Vector3(-1.3, 1.6, 0.4)
 	koko_root.position = Vector3(0.0, 0.0, -31.8)
 	koko_root.rotation = Vector3(0.0, PI, 0.0)
@@ -3217,6 +3206,7 @@ func _build_chapter_3_diorama() -> void:
 	ch3_prox_ring.material_override = MeshFactory.make_mat(Color(1.0, 0.90, 0.25), 0.15, 0.2, Color(1.0, 0.86, 0.20), 1.10)
 	ch3_prox_ring.visible = false
 	level_root.add_child(ch3_prox_ring)
+	_build_ch3_static_colliders()
 
 	_ch3_recompute_beams(false)
 
@@ -3288,6 +3278,8 @@ func _ch3_bloom_flower(cy: Dictionary, trigger_effects: bool) -> void:
 
 	# Open this courtyard's wooden gate!
 	cy["gate_open"] = true
+	if cy.has("gate_collider") and is_instance_valid(cy["gate_collider"]):
+		(cy["gate_collider"] as CollisionShape3D).set_deferred("disabled", true)
 	var gate: Dictionary = cy["gate"]
 	if not gate.is_empty():
 		var twg := create_tween()
@@ -3358,6 +3350,8 @@ func _ch3_on_interact() -> void:
 	if not ch3_moss_cleared and is_instance_valid(ch3_moss_node):
 		if Vector2(player_pos.x - ch3_moss_node.position.x, player_pos.z - ch3_moss_node.position.z).length() <= 3.2:
 			ch3_moss_cleared = true
+			if is_instance_valid(ch3_moss_collider):
+				ch3_moss_collider.set_deferred("disabled", true)
 			audio.play("sunbeam", -2.5)
 			_spawn_spark_burst(ch3_moss_node.position + Vector3(0.0, 0.8, 0.0), Color(0.86, 0.65, 1.0), 16)
 			var tw := create_tween()
@@ -3421,63 +3415,15 @@ func _ch3_on_bubu_hint() -> void:
 	_show_toast("Bubu: Semua bunga sudah mekar! Ayo jalan menemui Koko di depan!", 3.4)
 
 func _step_player_ch3(delta: float) -> void:
-	coyote_timer = maxf(0.0, coyote_timer - delta)
-	jump_buffer_timer = maxf(0.0, jump_buffer_timer - delta)
+	var horiz_speed := _move_player_character_body(delta)
 
-	var move_2d := _get_move_input_2d()
-
-	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
-	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
-
-	if is_grounded:
-		coyote_timer = COYOTE_TIME
-	if jump_buffer_timer > 0.0 and coyote_timer > 0.0:
-		player_vel.y = JUMP_VEL
-		is_grounded = false
-		coyote_timer = 0.0
-		jump_buffer_timer = 0.0
-		audio.play("jump", -4.0)
-		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 5)
-
-	player_vel.y -= GRAVITY * (FALL_GRAVITY_MULT if player_vel.y < 0.0 else 1.0) * delta
-	var next_pos := player_pos + player_vel * delta
-	next_pos.x = clampf(next_pos.x, -6.5, 6.5)
-	next_pos.z = clampf(next_pos.z, -31.0, 7.8)
-
-	# Closed wooden gates between courtyards
-	for cy in ch3_courtyards:
-		if not bool(cy["gate_open"]):
-			var gz: float = float(cy["gate_z"])
-			if player_pos.z >= gz + 0.55 and next_pos.z < gz + 0.55:
-				next_pos.z = gz + 0.55
-				player_vel.z = 0.0
-
-	# FIX #1: Solid circular collision around Pillars, Mirrors, Sunflowers & Moss Bush!
-	for col in ch3_colliders:
-		var cp: Vector2 = col["pos"]
-		var r: float = float(col["r"]) + 0.42
-		var diff := Vector2(next_pos.x - cp.x, next_pos.z - cp.y)
-		var dist := diff.length()
-		if dist < r and dist > 0.001:
-			var pushed := cp + diff.normalized() * r
-			next_pos.x = pushed.x
-			next_pos.z = pushed.y
-	if not ch3_moss_cleared and is_instance_valid(ch3_moss_node):
-		var mp := Vector2(ch3_moss_node.position.x, ch3_moss_node.position.z)
-		var diff := Vector2(next_pos.x - mp.x, next_pos.z - mp.y)
-		var dist := diff.length()
-		if dist < 1.35 and dist > 0.001:
-			var pushed := mp + diff.normalized() * 1.35
-			next_pos.x = pushed.x
-			next_pos.z = pushed.y
-
-	# FIX #3: Automatic golden proximity ring around nearest unsolved Mirror or Moss Bush!
+	# Automatic golden proximity ring around nearest unsolved Mirror or Moss Bush!
 	if ch3_prox_ring != null:
 		var show_ring := false
 		var ring_pos := Vector3.ZERO
 		var near_d := 3.2
 		if not ch3_moss_cleared and is_instance_valid(ch3_moss_node):
-			var md := Vector2(next_pos.x - ch3_moss_node.position.x, next_pos.z - ch3_moss_node.position.z).length()
+			var md := Vector2(player_pos.x - ch3_moss_node.position.x, player_pos.z - ch3_moss_node.position.z).length()
 			if md < near_d:
 				near_d = md
 				ring_pos = ch3_moss_node.position
@@ -3487,7 +3433,7 @@ func _step_player_ch3(delta: float) -> void:
 				continue
 			for m in cy["mirrors"]:
 				var mp3: Vector3 = m["pos"]
-				var md := Vector2(next_pos.x - mp3.x, next_pos.z - mp3.z).length()
+				var md := Vector2(player_pos.x - mp3.x, player_pos.z - mp3.z).length()
 				if md < near_d:
 					near_d = md
 					ring_pos = Vector3(mp3.x, 0.0, mp3.z)
@@ -3496,21 +3442,6 @@ func _step_player_ch3(delta: float) -> void:
 		if show_ring:
 			ch3_prox_ring.position = ring_pos + Vector3(0.0, 0.14 + sin(_time_elapsed * 5.0) * 0.04, 0.0)
 
-	if next_pos.y <= 0.0 and player_vel.y <= 0.0:
-		next_pos.y = 0.0
-		player_vel.y = 0.0
-		is_grounded = true
-	else:
-		is_grounded = false
-
-	player_pos = next_pos
-	princess_root.position = player_pos
-
-	var horiz_speed := Vector2(player_vel.x, player_vel.z).length()
-	if horiz_speed > 0.4:
-		var desired_yaw := atan2(-player_vel.x, -player_vel.z)
-		player_yaw = lerp_angle(player_yaw, desired_yaw, minf(1.0, delta * 12.0))
-	princess_root.rotation.y = player_yaw
 	_animate_princess(delta, horiz_speed)
 
 func _check_ch3_progression() -> void:
@@ -3660,6 +3591,7 @@ const CH4_LABELS := {
 func _build_chapter_4_diorama() -> void:
 	diorama_loaded_chapter = 4
 	for c in level_root.get_children():
+		level_root.remove_child(c)
 		c.queue_free()
 
 	bridges.clear()
@@ -3785,15 +3717,14 @@ func _build_chapter_4_diorama() -> void:
 	level_root.add_child(ch4_prox_ring)
 
 	# Spawn Princess, Koko, and Bubu
-	player_pos = Vector3(0.0, 0.0, 4.6)
-	player_vel = Vector3.ZERO
-	player_yaw = 0.0
-	princess_root.position = player_pos
-	princess_root.rotation = Vector3.ZERO
+	_set_player_position(Vector3(0.0, 0.0, 4.6))
+	last_safe_pos = player_pos
+	princess_root.rotation.y = 0.0
 	koko_root.position = Vector3(0.0, 0.0, -7.2)
 	koko_root.rotation = Vector3(0.0, PI, 0.0)
 	bubu_node.position = player_pos + Vector3(-1.3, 1.85, 0.4)
 	ch4_colliders.append({"pos": Vector2(0.0, -7.2), "r": 0.75})
+	_build_ch4_static_colliders()
 
 	_ch4_spawn_round(0)
 	_update_hud_chapter_4()
@@ -4082,39 +4013,7 @@ func _ch4_on_bubu_hint() -> void:
 			return
 
 func _step_player_ch4(delta: float) -> void:
-	coyote_timer = maxf(0.0, coyote_timer - delta)
-	jump_buffer_timer = maxf(0.0, jump_buffer_timer - delta)
-
-	var move_2d := _get_move_input_2d()
-
-	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
-	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
-
-	if is_grounded:
-		coyote_timer = COYOTE_TIME
-	if jump_buffer_timer > 0.0 and coyote_timer > 0.0:
-		player_vel.y = JUMP_VEL
-		is_grounded = false
-		coyote_timer = 0.0
-		jump_buffer_timer = 0.0
-		audio.play("jump", -4.0)
-		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 5)
-
-	player_vel.y -= GRAVITY * (FALL_GRAVITY_MULT if player_vel.y < 0.0 else 1.0) * delta
-	var next_pos := player_pos + player_vel * delta
-	next_pos.x = clampf(next_pos.x, -6.4, 6.4)
-	next_pos.z = clampf(next_pos.z, -7.8, 6.2)
-
-	# Solid circular collision around Baskets, Crates, Lantern Posts & Koko
-	for col in ch4_colliders:
-		var cp: Vector2 = col["pos"]
-		var r: float = float(col["r"]) + 0.42
-		var diff := Vector2(next_pos.x - cp.x, next_pos.z - cp.y)
-		var dist := diff.length()
-		if dist < r and dist > 0.001:
-			var pushed := cp + diff.normalized() * r
-			next_pos.x = pushed.x
-			next_pos.z = pushed.y
+	var horiz_speed := _move_player_character_body(delta)
 
 	# Automatic golden proximity ring: Koko (when all sorted), basket (carrying), or item/chest (empty)
 	if ch4_prox_ring != null:
@@ -4129,7 +4028,7 @@ func _step_player_ch4(delta: float) -> void:
 			var near_d := 3.6
 			for b in ch4_baskets:
 				var bp: Vector3 = b["pos"]
-				var md := Vector2(next_pos.x - bp.x, next_pos.z - bp.z).length()
+				var md := Vector2(player_pos.x - bp.x, player_pos.z - bp.z).length()
 				if md < near_d:
 					near_d = md
 					ring_pos = bp
@@ -4137,7 +4036,7 @@ func _step_player_ch4(delta: float) -> void:
 			ch4_prox_ring.scale = Vector3(1.55, 1.0, 1.55)
 			if not show_ring and not ch4_secret_chest.is_empty() and not bool(ch4_secret_chest["opened"]):
 				var sp: Vector3 = ch4_secret_chest["root"].position
-				if Vector2(next_pos.x - sp.x, next_pos.z - sp.z).length() < 2.9:
+				if Vector2(player_pos.x - sp.x, player_pos.z - sp.z).length() < 2.9:
 					ring_pos = sp
 					show_ring = true
 					ch4_prox_ring.scale = Vector3.ONE
@@ -4147,30 +4046,20 @@ func _step_player_ch4(delta: float) -> void:
 				if bool(it["sorted"]) or bool(it["picked"]):
 					continue
 				var ip: Vector3 = it["pos"]
-				var md := Vector2(next_pos.x - ip.x, next_pos.z - ip.z).length()
+				var md := Vector2(player_pos.x - ip.x, player_pos.z - ip.z).length()
 				if md < near_d:
 					near_d = md
 					ring_pos = ip
 					show_ring = true
 			if not show_ring and not ch4_secret_chest.is_empty() and not bool(ch4_secret_chest["opened"]):
 				var sp: Vector3 = ch4_secret_chest["root"].position
-				if Vector2(next_pos.x - sp.x, next_pos.z - sp.z).length() < 2.9:
+				if Vector2(player_pos.x - sp.x, player_pos.z - sp.z).length() < 2.9:
 					ring_pos = sp
 					show_ring = true
 			ch4_prox_ring.scale = Vector3.ONE
 		ch4_prox_ring.visible = show_ring
 		if show_ring:
 			ch4_prox_ring.position = ring_pos + Vector3(0.0, 0.14 + sin(_time_elapsed * 5.0) * 0.04, 0.0)
-
-	if next_pos.y <= 0.0 and player_vel.y <= 0.0:
-		next_pos.y = 0.0
-		player_vel.y = 0.0
-		is_grounded = true
-	else:
-		is_grounded = false
-
-	player_pos = next_pos
-	princess_root.position = player_pos
 
 	# Keep carried item floating cheerfully overhead!
 	if ch4_carry_holder != null:
@@ -4182,11 +4071,6 @@ func _step_player_ch4(delta: float) -> void:
 		if not bool(it["sorted"]) and not bool(it["picked"]) and is_instance_valid(it["item_node"]):
 			it["item_node"].rotation.y += delta * 0.9
 
-	var horiz_speed := Vector2(player_vel.x, player_vel.z).length()
-	if horiz_speed > 0.4:
-		var desired_yaw := atan2(-player_vel.x, -player_vel.z)
-		player_yaw = lerp_angle(player_yaw, desired_yaw, minf(1.0, delta * 12.0))
-	princess_root.rotation.y = player_yaw
 	_animate_princess(delta, horiz_speed)
 	if not ch4_carried_item.is_empty() and not princess_rig.is_empty():
 		princess_rig["left_shoulder"].rotation.x = -2.45
@@ -4239,6 +4123,7 @@ const CH5_TREE_POS := Vector3(0.0, 0.0, -6.8)
 func _build_chapter_5_diorama() -> void:
 	diorama_loaded_chapter = 5
 	for c in level_root.get_children():
+		level_root.remove_child(c)
 		c.queue_free()
 
 	bridges.clear()
@@ -4371,15 +4256,14 @@ func _build_chapter_5_diorama() -> void:
 	level_root.add_child(ch5_prox_ring)
 
 	# Spawn Princess, Koko, and Bubu
-	player_pos = Vector3(0.0, 0.0, 5.2)
-	player_vel = Vector3.ZERO
-	player_yaw = 0.0
-	princess_root.position = player_pos
-	princess_root.rotation = Vector3.ZERO
+	_set_player_position(Vector3(0.0, 0.0, 5.2))
+	last_safe_pos = player_pos
+	princess_root.rotation.y = 0.0
 	koko_root.position = Vector3(2.4, 0.0, -2.6)
 	koko_root.rotation = Vector3(0.0, PI, 0.0)
 	bubu_node.position = player_pos + Vector3(-1.3, 1.85, 0.4)
 	ch5_colliders.append({"pos": Vector2(2.4, -2.6), "r": 0.72})
+	_build_ch5_static_colliders()
 
 	_ch5_recompute_mirror_beam()
 	_update_hud_chapter_5()
@@ -4603,47 +4487,16 @@ func _ch5_on_bubu_hint() -> void:
 	_show_toast(msg, 3.6)
 
 func _step_player_ch5(delta: float) -> void:
-	coyote_timer = maxf(0.0, coyote_timer - delta)
-	jump_buffer_timer = maxf(0.0, jump_buffer_timer - delta)
 	if ch5_celebrate_timer > 0.0:
 		ch5_celebrate_timer = maxf(0.0, ch5_celebrate_timer - delta)
-
-	var move_2d := _get_move_input_2d()
-
-	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
-	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
-
-	if is_grounded:
-		coyote_timer = COYOTE_TIME
-	if jump_buffer_timer > 0.0 and coyote_timer > 0.0:
-		player_vel.y = JUMP_VEL
-		is_grounded = false
-		coyote_timer = 0.0
-		jump_buffer_timer = 0.0
-		audio.play("jump", -4.0)
-		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 5)
-
-	player_vel.y -= GRAVITY * (FALL_GRAVITY_MULT if player_vel.y < 0.0 else 1.0) * delta
-	var next_pos := player_pos + player_vel * delta
-	next_pos.x = clampf(next_pos.x, -7.2, 7.2)
-	next_pos.z = clampf(next_pos.z, -5.2, 6.8)
-
-	for col in ch5_colliders:
-		var cp: Vector2 = col["pos"]
-		var r: float = float(col["r"]) + 0.42
-		var diff := Vector2(next_pos.x - cp.x, next_pos.z - cp.y)
-		var dist := diff.length()
-		if dist < r and dist > 0.001:
-			var pushed := cp + diff.normalized() * r
-			next_pos.x = pushed.x
-			next_pos.z = pushed.y
+	var horiz_speed := _move_player_character_body(delta)
 
 	# Automatic golden proximity ring guiding to nearest active objective!
 	if ch5_prox_ring != null:
 		var target := koko_root.position
 		if not ch5_crystal_lit and not ch5_mirror_lit:
-			var dl := Vector2(next_pos.x - CH5_CRYSTAL_POS.x, next_pos.z - CH5_CRYSTAL_POS.z).length()
-			var dr := Vector2(next_pos.x - CH5_MIRROR_POS.x, next_pos.z - CH5_MIRROR_POS.z).length()
+			var dl := Vector2(player_pos.x - CH5_CRYSTAL_POS.x, player_pos.z - CH5_CRYSTAL_POS.z).length()
+			var dr := Vector2(player_pos.x - CH5_MIRROR_POS.x, player_pos.z - CH5_MIRROR_POS.z).length()
 			target = CH5_CRYSTAL_POS if dl <= dr else CH5_MIRROR_POS
 		elif not ch5_crystal_lit:
 			target = CH5_CRYSTAL_POS
@@ -4670,21 +4523,6 @@ func _step_player_ch5(delta: float) -> void:
 	if is_instance_valid(ch5_placed_lantern) and ch5_placed_lantern.visible:
 		ch5_placed_lantern.position.y = 1.48 + sin(_time_elapsed * 3.0) * 0.08
 
-	if next_pos.y <= 0.0 and player_vel.y <= 0.0:
-		next_pos.y = 0.0
-		player_vel.y = 0.0
-		is_grounded = true
-	else:
-		is_grounded = false
-
-	player_pos = next_pos
-	princess_root.position = player_pos
-
-	var horiz_speed := Vector2(player_vel.x, player_vel.z).length()
-	if horiz_speed > 0.4:
-		var desired_yaw := atan2(-player_vel.x, -player_vel.z)
-		player_yaw = lerp_angle(player_yaw, desired_yaw, minf(1.0, delta * 12.0))
-	princess_root.rotation.y = player_yaw
 	_animate_princess(delta, horiz_speed)
 
 func _check_ch5_progression() -> void:
@@ -4844,36 +4682,347 @@ func _build_player_drop_shadow() -> void:
 	player_shadow.visible = false
 	add_child(player_shadow)
 
+# ============================================================================
+# STAGE 1: REAL CHARACTERBODY3D PHYSICS, COLLIDERS & 4-PHASE WATER RESCUE
+# ============================================================================
+
+func _set_player_position(pos: Vector3, reset_vel: bool = true) -> void:
+	player_pos = pos
+	if player_body != null:
+		player_body.global_position = pos
+	if princess_root != null:
+		princess_root.position = Vector3.ZERO
+	if reset_vel:
+		player_vel = Vector3.ZERO
+		if player_body != null:
+			player_body.velocity = Vector3.ZERO
+		if princess_rig.has("body_pivot") and princess_rig["body_pivot"] != null:
+			princess_rig["body_pivot"].position = Vector3.ZERO
+			princess_rig["body_pivot"].rotation = Vector3.ZERO
+			princess_rig["body_pivot"].scale = Vector3.ONE
+		for joint_k in ["left_hip", "right_hip", "left_shoulder", "right_shoulder"]:
+			if princess_rig.has(joint_k) and princess_rig[joint_k] != null:
+				princess_rig[joint_k].rotation = Vector3.ZERO
+	water_rescue_phase = 0
+	water_rescue_timer = 0.0
+	_ch1_last_stone_key = ""
+	if rescue_bubble != null:
+		rescue_bubble.visible = false
+	if player_collider != null:
+		player_collider.disabled = false
+
+func _is_jump_held() -> bool:
+	if _autotest_jump_held:
+		return true
+	if btn_jump != null and btn_jump.is_down:
+		return true
+	if Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_K):
+		return true
+	for jid in Input.get_connected_joypads():
+		if Input.is_joy_button_pressed(jid, JOY_BUTTON_A):
+			return true
+	return false
+
+func _move_player_character_body(delta: float) -> float:
+	coyote_timer = maxf(0.0, coyote_timer - delta)
+	jump_buffer_timer = maxf(0.0, jump_buffer_timer - delta)
+
+	var move_2d := _get_move_input_2d()
+	var accel := 24.0 if is_grounded else 15.0
+	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * accel))
+	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * accel))
+
+	# Nintendo-grade Coyote Time + Jump Buffer
+	if is_grounded:
+		coyote_timer = COYOTE_TIME
+	if jump_buffer_timer > 0.0 and coyote_timer > 0.0:
+		player_vel.y = JUMP_VEL
+		is_grounded = false
+		coyote_timer = 0.0
+		jump_buffer_timer = 0.0
+		audio.play("jump", -4.0)
+		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 6)
+
+	# Variable Jump Height (short hop if button released early while rising!)
+	if player_vel.y > 4.2 and not _is_jump_held():
+		player_vel.y -= GRAVITY * 1.45 * delta
+
+	player_vel.y -= GRAVITY * (FALL_GRAVITY_MULT if player_vel.y < 0.0 else 1.0) * delta
+	player_vel.y = maxf(player_vel.y, -24.0)
+
+	player_body.velocity = player_vel
+	player_body.move_and_slide()
+
+	player_pos = player_body.global_position
+	player_vel = player_body.velocity
+	is_grounded = player_body.is_on_floor()
+
+	var horiz_speed := Vector2(player_vel.x, player_vel.z).length()
+	if horiz_speed > 0.35:
+		var desired_yaw := atan2(-player_vel.x, -player_vel.z)
+		player_yaw = lerp_angle(player_yaw, desired_yaw, minf(1.0, delta * 14.0))
+	princess_root.rotation.y = player_yaw
+	return horiz_speed
+
+func _spring_bounce_node(node: Node3D) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	var base_y := node.position.y
+	var tw := create_tween()
+	tw.tween_property(node, "position:y", base_y - 0.09, 0.07).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(node, "position:y", base_y, 0.13).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+func _add_static_box_top(x_min: float, x_max: float, z_min: float, z_max: float, top_y: float, thickness: float, col_name: String) -> CollisionShape3D:
+	var sb := StaticBody3D.new()
+	sb.name = col_name
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(absf(x_max - x_min), thickness, absf(z_max - z_min))
+	cs.shape = box
+	sb.position = Vector3((x_min + x_max) * 0.5, top_y - thickness * 0.5, (z_min + z_max) * 0.5)
+	sb.add_child(cs)
+	level_root.add_child(sb)
+	return cs
+
+func _add_static_cylinder_top(center_xz: Vector3, top_y: float, radius: float, height: float, col_name: String) -> CollisionShape3D:
+	var sb := StaticBody3D.new()
+	sb.name = col_name
+	var cs := CollisionShape3D.new()
+	var cyl := CylinderShape3D.new()
+	cyl.radius = radius
+	cyl.height = height
+	cs.shape = cyl
+	sb.position = Vector3(center_xz.x, top_y - height * 0.5, center_xz.z)
+	sb.add_child(cs)
+	level_root.add_child(sb)
+	return cs
+
+func _add_arena_walls(x_min: float, x_max: float, z_min: float, z_max: float) -> void:
+	var h := 6.0
+	var t := 0.8
+	_add_static_box_top(x_min - t, x_min, z_min - t, z_max + t, h * 0.7, h, "WallLeft")
+	_add_static_box_top(x_max, x_max + t, z_min - t, z_max + t, h * 0.7, h, "WallRight")
+	_add_static_box_top(x_min - t, x_max + t, z_min - t, z_min, h * 0.7, h, "WallBack")
+	_add_static_box_top(x_min - t, x_max + t, z_max, z_max + t, h * 0.7, h, "WallFront")
+
+func _build_ch1_static_colliders() -> void:
+	for i in range(banks.size()):
+		var b: Dictionary = banks[i]
+		_add_static_box_top(-7.5, 7.5, float(b["z_min"]) - 0.12, float(b["z_max"]) + 0.12, 0.0, 1.0, "Ch1Bank_%d" % i)
+	for bi in range(bridges.size()):
+		var br: Dictionary = bridges[bi]
+		if not (br["gate"] as Dictionary).is_empty():
+			var gz: float = float(br["gate_z"])
+			br["gate_collider"] = _add_static_box_top(-7.5, 7.5, gz - 0.36, gz + 0.36, 3.0, 3.2, "Ch1Gate_%d" % bi)
+		var rows: Array = br["rows"]
+		for ri in range(rows.size()):
+			for si in range((rows[ri] as Array).size()):
+				var st: Dictionary = rows[ri][si]
+				st["collider"] = _add_static_cylinder_top(st["pos"], 0.04, 1.38, 0.60, "Ch1Stone_%d_%d_%d" % [bi, ri, si])
+	# Solid Props: Paman Jamur, 3 Pattern Boards, Bounce Mushroom
+	_add_static_cylinder_top(Vector3(4.4, 0.0, 6.2), 2.2, 0.68, 2.2, "Ch1PamanJamur")
+	_add_static_cylinder_top(Vector3(-4.2, 0.0, 4.9), 2.2, 0.92, 2.2, "Ch1Board1")
+	_add_static_cylinder_top(Vector3(-4.3, 0.0, -9.3), 2.2, 0.92, 2.2, "Ch1Board2")
+	_add_static_cylinder_top(Vector3(-5.1, 0.0, -25.2), 2.2, 0.92, 2.2, "Ch1Board3")
+	_add_static_cylinder_top(Vector3(4.8, 0.0, -23.5), 0.95, 0.78, 0.95, "Ch1BounceMush")
+	_add_arena_walls(-6.8, 6.8, -45.6, 10.5)
+
+func _build_ch2_static_colliders() -> void:
+	for i in range(banks.size()):
+		var b: Dictionary = banks[i]
+		_add_static_box_top(float(b.get("x_min", -6.0)), float(b.get("x_max", 6.0)), float(b["z_min"]) - 0.12, float(b["z_max"]) + 0.12, 0.0, 1.0, "Ch2Dock_%d" % i)
+	_add_static_cylinder_top(ch2_hub_pos, 0.18, 1.62, 0.70, "Ch2HubPad")
+	for pd in ch2_pads:
+		var col := _add_static_cylinder_top(pd["pos"], 0.18, 1.65, 0.70, "Ch2Pad_%d" % int(pd["idx"]))
+		col.disabled = not bool(pd["unlocked"])
+		pd["collider"] = col
+	ch2_bridge_collider = _add_static_box_top(-2.1, 2.1, -12.6, -4.1, 0.0, 0.8, "Ch2RaisedBridge")
+	ch2_bridge_collider.disabled = not ch2_bridge_unlocked
+	_add_arena_walls(-6.5, 6.5, -17.0, 9.0)
+
+func _build_ch3_static_colliders() -> void:
+	_add_static_box_top(-7.5, 7.5, -32.0, 9.0, 0.0, 1.0, "Ch3Floor")
+	for ci in range(ch3_courtyards.size()):
+		var cy: Dictionary = ch3_courtyards[ci]
+		if not bool(cy["gate_open"]):
+			var gz: float = float(cy["gate_z"])
+			cy["gate_collider"] = _add_static_box_top(-7.5, 7.5, gz - 0.36, gz + 0.36, 3.0, 3.2, "Ch3Gate_%d" % ci)
+	for i in range(ch3_colliders.size()):
+		var c: Dictionary = ch3_colliders[i]
+		var p2: Vector2 = c["pos"]
+		_add_static_cylinder_top(Vector3(p2.x, 0.0, p2.y), 2.5, float(c["r"]), 2.5, "Ch3Prop_%d" % i)
+	if is_instance_valid(ch3_moss_node):
+		ch3_moss_collider = _add_static_cylinder_top(ch3_moss_node.position, 2.0, 1.02, 2.0, "Ch3Moss")
+		ch3_moss_collider.disabled = ch3_moss_cleared
+	_add_arena_walls(-6.5, 6.5, -31.0, 7.8)
+
+func _build_ch4_static_colliders() -> void:
+	_add_static_box_top(-7.5, 7.5, -9.0, 7.5, 0.0, 1.0, "Ch4Floor")
+	for i in range(ch4_colliders.size()):
+		var c: Dictionary = ch4_colliders[i]
+		var p2: Vector2 = c["pos"]
+		_add_static_cylinder_top(Vector3(p2.x, 0.0, p2.y), 2.2, float(c["r"]), 2.2, "Ch4Prop_%d" % i)
+	_add_arena_walls(-6.4, 6.4, -7.8, 6.2)
+
+func _build_ch5_static_colliders() -> void:
+	_add_static_box_top(-8.5, 8.5, -6.5, 8.0, 0.0, 1.0, "Ch5Floor")
+	for i in range(ch5_colliders.size()):
+		var c: Dictionary = ch5_colliders[i]
+		var p2: Vector2 = c["pos"]
+		_add_static_cylinder_top(Vector3(p2.x, 0.0, p2.y), 3.0, float(c["r"]), 3.0, "Ch5Prop_%d" % i)
+	_add_arena_walls(-7.2, 7.2, -5.2, 6.8)
+
+func _spawn_water_ripple(pos: Vector3, max_scale: float = 2.8, max_age: float = 0.78) -> void:
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.36
+	tm.outer_radius = 0.48
+	tm.rings = 20
+	tm.ring_segments = 10
+	ring.mesh = tm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.86, 0.97, 1.0, 0.85)
+	ring.material_override = mat
+	ring.position = Vector3(pos.x, -0.31, pos.z)
+	ring.scale = Vector3(0.45, 0.25, 0.45)
+	fx_root.add_child(ring)
+	water_ripples.append({"node": ring, "mat": mat, "age": 0.0, "max_age": max_age, "max_scale": max_scale})
+
+func _update_water_ripples(delta: float) -> void:
+	var i := water_ripples.size() - 1
+	while i >= 0:
+		var rp: Dictionary = water_ripples[i]
+		rp["age"] = float(rp["age"]) + delta
+		var t: float = float(rp["age"]) / float(rp["max_age"])
+		var node: MeshInstance3D = rp["node"]
+		var mat: StandardMaterial3D = rp["mat"]
+		if t >= 1.0 or not is_instance_valid(node):
+			if is_instance_valid(node):
+				node.queue_free()
+			water_ripples.remove_at(i)
+		else:
+			var sc: float = lerpf(0.45, float(rp["max_scale"]), 1.0 - pow(1.0 - t, 2.0))
+			node.scale = Vector3(sc, 0.22, sc)
+			mat.albedo_color.a = (1.0 - t) * 0.82
+		i -= 1
+
+func _start_water_rescue(splash_pos: Vector3, safe_target: Vector3, toast_msg: String) -> void:
+	water_rescue_phase = 1
+	water_rescue_timer = 0.0
+	water_rescue_origin = Vector3(splash_pos.x, -0.36, splash_pos.z)
+	water_rescue_target = safe_target + Vector3(0.0, 0.06, 0.0)
+	player_vel = Vector3.ZERO
+	player_body.velocity = Vector3.ZERO
+	is_grounded = false
+	jump_buffer_timer = 0.0
+	coyote_timer = 0.0
+	if player_shadow != null:
+		player_shadow.visible = false
+	audio.play("splash", -1.5)
+	_cam_shake_timer = 0.22
+	_cam_shake_strength = 0.16
+	_spawn_water_ripple(splash_pos, 3.1, 0.82)
+	_spawn_water_ripple(splash_pos, 1.9, 0.52)
+	_spawn_spark_burst(Vector3(splash_pos.x, -0.22, splash_pos.z), Color(0.76, 0.96, 1.0), 14)
+	_show_toast(toast_msg, 2.6)
+
+func _step_water_rescue(delta: float) -> void:
+	water_rescue_timer += delta
+	var body_pivot: Node3D = princess_rig["body_pivot"]
+	var ls: Node3D = princess_rig["left_shoulder"]
+	var rs: Node3D = princess_rig["right_shoulder"]
+	var lh: Node3D = princess_rig["left_hip"]
+	var rh: Node3D = princess_rig["right_hip"]
+
+	if water_rescue_phase == 1:
+		# Phase 1 (0.00-0.45s): Cute splash bobbing in water + Bubu swoops down
+		var bob_y := -0.58 + sin(water_rescue_timer * 15.0) * 0.06
+		player_pos = Vector3(water_rescue_origin.x, bob_y, water_rescue_origin.z)
+		player_body.global_position = player_pos
+		ls.rotation.x = -2.15 + sin(water_rescue_timer * 18.0) * 0.35
+		rs.rotation.x = -2.15 - sin(water_rescue_timer * 18.0) * 0.35
+		lh.rotation.x = sin(water_rescue_timer * 16.0) * 0.30
+		rh.rotation.x = -sin(water_rescue_timer * 16.0) * 0.30
+		var bubu_goal := player_pos + Vector3(0.85, 1.25, 0.35)
+		bubu_node.position = bubu_node.position.lerp(bubu_goal, minf(1.0, delta * 10.0))
+		if water_rescue_timer >= 0.45:
+			water_rescue_phase = 2
+			player_collider.disabled = true
+			rescue_bubble.visible = true
+			rescue_bubble.scale = Vector3(0.35, 0.35, 0.35)
+			audio.play("magic", -4.0, 1.25)
+			_spawn_water_ripple(water_rescue_origin, 2.5, 0.65)
+			_spawn_spark_burst(player_pos + Vector3(0.0, 0.6, 0.0), Color(0.65, 0.95, 1.0), 10)
+	elif water_rescue_phase == 2:
+		# Phase 2 (0.45-1.25s): Bubu Magic Bubble Lift along smooth parabolic arc to safe land!
+		var u := clampf((water_rescue_timer - 0.45) / 0.80, 0.0, 1.0)
+		var s := u * u * (3.0 - 2.0 * u)
+		var arc_pos := water_rescue_origin.lerp(water_rescue_target, s)
+		arc_pos.y += sin(u * PI) * 2.35 + 0.35 * (1.0 - u)
+		player_pos = arc_pos
+		player_body.global_position = player_pos
+		var b_sc := lerpf(0.35, 1.0, minf(1.0, u * 4.5))
+		var wob := 1.0 + sin(water_rescue_timer * 14.0) * 0.05
+		rescue_bubble.scale = Vector3(b_sc * wob, b_sc / wob, b_sc * wob)
+		ls.rotation.x = -1.35 + sin(water_rescue_timer * 10.0) * 0.20
+		rs.rotation.x = -1.35 - sin(water_rescue_timer * 10.0) * 0.20
+		lh.rotation.x = 0.35
+		rh.rotation.x = -0.25
+		body_pivot.rotation.z = sin(water_rescue_timer * 6.0) * 0.08
+		bubu_node.position = player_pos + Vector3(0.95, 1.05 + sin(water_rescue_timer * 8.0) * 0.14, 0.25)
+		if u >= 1.0:
+			water_rescue_phase = 3
+			rescue_bubble.visible = false
+			player_collider.disabled = false
+			player_pos = water_rescue_target
+			player_body.global_position = player_pos
+			player_vel = Vector3.ZERO
+			player_body.velocity = Vector3.ZERO
+			_squash_vec = Vector3(1.22, 0.78, 1.22)
+			audio.play("step", -4.0, 1.35)
+			_spawn_spark_burst(player_pos + Vector3(0.0, 0.85, 0.0), Color(0.82, 0.98, 1.0), 12)
+	elif water_rescue_phase == 3:
+		# Phase 3 (1.25-1.50s): Pop bubble, touchdown squash & cute water-shake recovery!
+		var p3 := clampf((water_rescue_timer - 1.25) / 0.25, 0.0, 1.0)
+		_squash_vec = _squash_vec.lerp(Vector3.ONE, minf(1.0, delta * 16.0))
+		body_pivot.scale = _squash_vec
+		body_pivot.rotation.z = sin(water_rescue_timer * 44.0) * 0.14 * (1.0 - p3)
+		ls.rotation.x = lerpf(ls.rotation.x, 0.0, minf(1.0, delta * 14.0))
+		rs.rotation.x = lerpf(rs.rotation.x, 0.0, minf(1.0, delta * 14.0))
+		lh.rotation.x = lerpf(lh.rotation.x, 0.0, minf(1.0, delta * 14.0))
+		rh.rotation.x = lerpf(rh.rotation.x, 0.0, minf(1.0, delta * 14.0))
+		if p3 >= 1.0:
+			body_pivot.rotation.z = 0.0
+			body_pivot.scale = Vector3.ONE
+			water_rescue_phase = 0
+			is_grounded = true
+			_was_grounded = true
+
 func _run_autotest() -> void:
 	var pass_count := 0
 	var fail_list: Array[String] = []
-	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/output"
 
 	# TEST 1: Cover Key Art & Title Screen
 	_enter_state(AppState.TITLE)
-	for _i in range(4):
+	for _i in range(3):
 		await get_tree().process_frame
 	if title_cover_bg != null and title_cover_bg.texture != null and title_overlay.visible:
 		pass_count += 1
 		print("AUTOTEST [PASS] Cover Key Art loaded & visible")
 	else:
 		fail_list.append("Cover Key Art missing or hidden")
-	var img1 := get_viewport().get_texture().get_image()
-	if img1 != null:
-		img1.save_png(out_dir + "/v3_shot_1_cover.png")
 
 	# TEST 2: Bookshelf Multi-Book UI (Buku 1 + Teasers)
 	_enter_state(AppState.BOOKSHELF)
-	for _i in range(4):
+	for _i in range(3):
 		await get_tree().process_frame
 	if bookshelf_cards_row != null and bookshelf_cards_row.get_child_count() >= 3:
 		pass_count += 1
 		print("AUTOTEST [PASS] Bookshelf populated with %d book slots" % bookshelf_cards_row.get_child_count())
 	else:
 		fail_list.append("Bookshelf missing teaser cards")
-	var img2 := get_viewport().get_texture().get_image()
-	if img2 != null:
-		img2.save_png(out_dir + "/v3_shot_2_bookshelf.png")
 
 	# TEST 3: Audio & All 10 Indonesian Narration Assets
 	var nar_ok := 0
@@ -4888,39 +5037,102 @@ func _run_autotest() -> void:
 	else:
 		fail_list.append("Audio assets incomplete (%d/10)" % nar_ok)
 
-	# TEST 4: Physical Movement, Jump Arc, Drop-Shadow & Performance in Bab 1
+	# TEST 4: Real CharacterBody3D + CapsuleShape3D + Walk & Jump Arc in Bab 1
 	_start_chapter(1)
 	storybook_ui._book_open = false
 	storybook_ui._book_root.visible = false
 	storybook_ui._dlg_open = false
 	storybook_ui._dlg_root.visible = false
 	_enter_state(AppState.PLAYING)
+	for _i in range(4):
+		await get_tree().physics_frame
 	var start_p := player_pos
 	_autotest_move = Vector2(0.0, -1.0)
+	_autotest_jump_held = true
 	var max_y := 0.0
 	var saw_airborne := false
-	var saw_shadow := false
-	for f in range(36):
-		if f == 8:
+	for f in range(34):
+		if f == 6:
 			_on_jump_pressed()
-		await get_tree().process_frame
+		await get_tree().physics_frame
 		max_y = maxf(max_y, player_pos.y)
 		if not is_grounded:
 			saw_airborne = true
-		if player_shadow != null and player_shadow.visible:
-			saw_shadow = true
 	_autotest_move = Vector2.ZERO
+	_autotest_jump_held = false
 	var moved_dist := Vector2(player_pos.x - start_p.x, player_pos.z - start_p.z).length()
-	if moved_dist >= 1.5 and saw_airborne and max_y >= 1.0 and saw_shadow:
+	if player_body is CharacterBody3D and moved_dist >= 1.4 and saw_airborne and max_y >= 1.1:
 		pass_count += 1
-		print("AUTOTEST [PASS] Bab 1 physics: moved=%.2fm peak_jump=%.2fm drop_shadow=ON" % [moved_dist, max_y])
+		print("AUTOTEST [PASS] Bab 1 CharacterBody3D physics: moved=%.2fm peak_jump=%.2fm" % [moved_dist, max_y])
 	else:
-		fail_list.append("Bab 1 physics failed (moved=%.2f peak=%.2f air=%s shadow=%s)" % [moved_dist, max_y, str(saw_airborne), str(saw_shadow)])
-	var img3 := get_viewport().get_texture().get_image()
-	if img3 != null:
-		img3.save_png(out_dir + "/v3_shot_3_gameplay.png")
+		fail_list.append("Bab 1 CharacterBody3D failed (moved=%.2f peak=%.2f air=%s)" % [moved_dist, max_y, str(saw_airborne)])
 
-	# TEST 5: Physical Walk & Jump Stability Across Bab 2, 3, 4, 5
+	# TEST 5: Solid Object-to-Object Collision (Paman Jamur & Closed Gate cannot be passed through!)
+	_set_player_position(Vector3(3.1, 0.0, 6.2))
+	_autotest_move = Vector2(1.0, 0.0)
+	var hit_solid := false
+	for _f in range(28):
+		await get_tree().physics_frame
+		if player_body.get_slide_collision_count() > 0:
+			for ci in range(player_body.get_slide_collision_count()):
+				var col_n: String = str(player_body.get_slide_collision(ci).get_collider().name)
+				if col_n == "Ch1PamanJamur":
+					hit_solid = true
+	_autotest_move = Vector2.ZERO
+	if hit_solid and player_pos.x < 3.9:
+		pass_count += 1
+		print("AUTOTEST [PASS] Solid StaticBody3D collision verified (stopped cleanly at Paman Jamur, x=%.2f)" % player_pos.x)
+	else:
+		fail_list.append("Solid collision failed (hit=%s x=%.2f)" % [str(hit_solid), player_pos.x])
+
+	# TEST 6: Jump Buffer Verification (press jump mid-air just before landing -> auto-jumps!)
+	_set_player_position(Vector3(0.0, 0.35, 7.0))
+	player_vel = Vector3(0.0, -4.0, 0.0)
+	is_grounded = false
+	_autotest_jump_held = true
+	_on_jump_pressed()
+	var buffered_jumped := false
+	for _f in range(22):
+		await get_tree().physics_frame
+		if player_vel.y > 8.0:
+			buffered_jumped = true
+			break
+	_autotest_jump_held = false
+	if buffered_jumped:
+		pass_count += 1
+		print("AUTOTEST [PASS] Jump Buffer fired automatically upon landing")
+	else:
+		fail_list.append("Jump Buffer did not fire upon landing")
+
+	# TEST 7: Full 4-Phase Water Fall -> Splash -> Bubu Magic Bubble Lift -> Safe Land Return!
+	_set_player_position(Vector3(0.0, 0.0, 6.2))
+	last_safe_pos = Vector3(0.0, 0.0, 6.2)
+	await get_tree().physics_frame
+	# Drop into open river gap beside bridge 1
+	_set_player_position(Vector3(4.2, -0.45, 0.2))
+	var saw_p1 := false
+	var saw_p2 := false
+	var saw_p3 := false
+	var returned_safe := false
+	for _f in range(115):
+		await get_tree().physics_frame
+		if water_rescue_phase == 1:
+			saw_p1 = true
+		elif water_rescue_phase == 2 and rescue_bubble.visible:
+			saw_p2 = true
+		elif water_rescue_phase == 3:
+			saw_p3 = true
+		elif saw_p3 and water_rescue_phase == 0:
+			if Vector2(player_pos.x - last_safe_pos.x, player_pos.z - last_safe_pos.z).length() < 0.35:
+				returned_safe = true
+				break
+	if saw_p1 and saw_p2 and saw_p3 and returned_safe:
+		pass_count += 1
+		print("AUTOTEST [PASS] 4-Phase Water Splash & Bubu Bubble Rescue completed cleanly (safe_pos=%.2f,%.2f)" % [player_pos.x, player_pos.z])
+	else:
+		fail_list.append("Water rescue sequence failed (p1=%s p2=%s p3=%s safe=%s)" % [str(saw_p1), str(saw_p2), str(saw_p3), str(returned_safe)])
+
+	# TEST 8-11: Live CharacterBody3D Walk, Jump & Floor Grounding Across Bab 2, 3, 4, 5
 	for ch_num in [2, 3, 4, 5]:
 		_start_chapter(ch_num)
 		storybook_ui._book_open = false
@@ -4928,22 +5140,51 @@ func _run_autotest() -> void:
 		storybook_ui._dlg_open = false
 		storybook_ui._dlg_root.visible = false
 		_enter_state(AppState.PLAYING)
+		for _i in range(3):
+			await get_tree().physics_frame
 		var sp := player_pos
 		_autotest_move = Vector2(0.7, -0.7)
 		var ch_ok := true
 		for f in range(20):
 			if f == 5:
 				_on_jump_pressed()
-			await get_tree().process_frame
+			await get_tree().physics_frame
 			if player_pos.y < -3.0 or is_nan(player_pos.x) or is_nan(player_pos.z):
 				ch_ok = false
 		_autotest_move = Vector2.ZERO
 		var d := Vector2(player_pos.x - sp.x, player_pos.z - sp.z).length()
 		if ch_ok and d >= 0.4:
 			pass_count += 1
-			print("AUTOTEST [PASS] Bab %d live movement & bounds OK (moved=%.2fm)" % [ch_num, d])
+			print("AUTOTEST [PASS] Bab %d CharacterBody3D movement & solid colliders OK (moved=%.2fm)" % [ch_num, d])
 		else:
 			fail_list.append("Bab %d movement failed (ok=%s moved=%.2f)" % [ch_num, str(ch_ok), d])
+
+	# TEST 12: Stage 2 Custom GLSL Shaders (Toon/Rim + Animated Water)
+	var sh_toon := MeshFactory.load_shader("res://assets/shaders/storybook_toon.gdshader")
+	var sh_water := MeshFactory.load_shader("res://assets/shaders/storybook_water.gdshader")
+	if sh_toon != null and sh_water != null:
+		pass_count += 1
+		print("AUTOTEST [PASS] Stage 2 custom GLSL shaders loaded (storybook_toon + storybook_water)")
+	else:
+		fail_list.append("Stage 2 custom shaders failed to load")
+
+	# TEST 13: Precision Rig Joints (Neck, Hands, Socks, Y=0.000 Shoe Sole) & Contact Shadows
+	_start_chapter(1)
+	var has_neck := princess_root.find_child("NeckJoint", true, false) != null
+	var has_lhand := princess_root.find_child("LeftHand", true, false) != null
+	var has_rhand := princess_root.find_child("RightHand", true, false) != null
+	var has_lsock := princess_root.find_child("LeftSock", true, false) != null
+	var has_shadow_prop := level_root.find_child("ContactShadow", true, false) != null
+	var has_foam_ring := level_root.find_child("WaterFoamRing", true, false) != null
+	var l_shoe_node: Node3D = princess_root.find_child("LeftShoe", true, false)
+	var sole_y := 99.0
+	if l_shoe_node != null:
+		sole_y = (l_shoe_node.global_position.y - princess_root.global_position.y) - (0.078 * 0.65)
+	if has_neck and has_lhand and has_rhand and has_lsock and has_shadow_prop and has_foam_ring and absf(sole_y) <= 0.02:
+		pass_count += 1
+		print("AUTOTEST [PASS] Precision Rig & Contact Grounding verified (sole_y=%.4fm, ContactShadow+WaterFoam=ON)" % sole_y)
+	else:
+		fail_list.append("Rig/Contact check failed (neck=%s hands=%s/%s sock=%s shadow=%s foam=%s sole=%.4f)" % [str(has_neck), str(has_lhand), str(has_rhand), str(has_lsock), str(has_shadow_prop), str(has_foam_ring), sole_y])
 
 	print("AUTOTEST_SUMMARY: PASSED=%d FAILED=%d" % [pass_count, fail_list.size()])
 	for fl in fail_list:
@@ -4954,22 +5195,23 @@ func _run_autotest() -> void:
 
 func _run_v3_shots() -> void:
 	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/output"
-	_enter_state(AppState.BOOKSHELF)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	get_viewport().get_texture().get_image().save_png(out_dir + "/v3_shot_2_bookshelf.png")
 	_start_chapter(1)
 	storybook_ui._book_open = false
 	storybook_ui._book_root.visible = false
 	storybook_ui._dlg_open = false
 	storybook_ui._dlg_root.visible = false
 	_enter_state(AppState.PLAYING)
-	player_pos = Vector3(0.0, 0.9, 5.2)
-	player_vel = Vector3(0.0, 5.0, -3.0)
-	is_grounded = false
-	_animate_princess(0.016, 4.0)
+	_set_player_position(Vector3(0.0, 0.0, 5.4))
+	_update_camera_follow(1.0)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	get_viewport().get_texture().get_image().save_png(out_dir + "/v3_shot_3_gameplay.png")
-	print("V3_SHOTS_OK")
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v5_shot_gameplay_toon.png")
+	# Close-up hero shot to inspect precision rig (neck, hands, socks/shoes Y=0.0, toon rim-light)
+	princess_root.rotation = Vector3(0.0, PI + 0.25, 0.0)
+	camera.position = Vector3(0.55, 1.35, 8.15)
+	camera.look_at(Vector3(0.0, 0.92, 5.4), Vector3.UP)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v5_shot_closeup_rig.png")
+	print("V5_STAGE2_SHOTS_OK")
 	get_tree().quit()

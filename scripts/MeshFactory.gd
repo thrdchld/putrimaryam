@@ -3,10 +3,88 @@ class_name MeshFactory
 
 static var _tex_cache: Dictionary = {}
 static var _glb_mesh_cache: Dictionary = {}
+static var _shader_cache: Dictionary = {}
 
 static func clear_caches() -> void:
 	_tex_cache.clear()
 	_glb_mesh_cache.clear()
+	_shader_cache.clear()
+
+static func load_shader(path: String) -> Shader:
+	if _shader_cache.has(path):
+		return _shader_cache[path]
+	if ResourceLoader.exists(path):
+		var s: Shader = load(path)
+		_shader_cache[path] = s
+		return s
+	return null
+
+static func make_toon_mat(color: Color, roughness: float = 0.58, metallic: float = 0.0, emission: Color = Color.BLACK, emission_energy: float = 0.0, rim_strength: float = 0.44) -> Material:
+	var sh := load_shader("res://assets/shaders/storybook_toon.gdshader")
+	if sh == null:
+		return make_mat(color, roughness, metallic, emission, emission_energy)
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("albedo_color", color)
+	sm.set_shader_parameter("shadow_tint", Color(0.68, 0.62, 0.76, 1.0))
+	sm.set_shader_parameter("rim_color", Color(1.0, 0.96, 0.86, 1.0))
+	sm.set_shader_parameter("rim_strength", rim_strength)
+	sm.set_shader_parameter("rim_power", 2.5)
+	sm.set_shader_parameter("roughness_val", roughness)
+	sm.set_shader_parameter("metallic_val", metallic)
+	sm.set_shader_parameter("emission_color", emission)
+	sm.set_shader_parameter("emission_energy", emission_energy)
+	return sm
+
+static func make_water_mat(shallow: Color = Color(0.24, 0.76, 0.92), deep: Color = Color(0.11, 0.48, 0.74)) -> Material:
+	var sh := load_shader("res://assets/shaders/storybook_water.gdshader")
+	if sh == null:
+		return make_mat(shallow, 0.18, 0.10, deep, 0.14)
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("shallow_color", shallow)
+	sm.set_shader_parameter("deep_color", deep)
+	sm.set_shader_parameter("foam_color", Color(0.92, 0.98, 1.0, 1.0))
+	sm.set_shader_parameter("wave_speed", 0.85)
+	sm.set_shader_parameter("wave_scale", 0.55)
+	return sm
+
+static func make_contact_shadow(radius: float = 0.85, alpha: float = 0.40) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = "ContactShadow"
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = radius
+	cyl.bottom_radius = radius
+	cyl.height = 0.015
+	cyl.radial_segments = 18
+	mi.mesh = cyl
+	mi.position = Vector3(0.0, 0.012, 0.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.06, 0.09, 0.16, alpha)
+	mi.material_override = mat
+	return mi
+
+static func make_water_foam_ring(inner_r: float, outer_r: float, y_pos: float = -0.34) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = "WaterFoamRing"
+	var tm := TorusMesh.new()
+	tm.inner_radius = inner_r
+	tm.outer_radius = outer_r
+	tm.rings = 20
+	tm.ring_segments = 8
+	mi.mesh = tm
+	mi.position = Vector3(0.0, y_pos, 0.0)
+	mi.scale = Vector3(1.0, 0.16, 1.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.88, 0.98, 1.0, 0.62)
+	mi.material_override = mat
+	return mi
 
 static func load_tex(path: String) -> Texture2D:
 	if _tex_cache.has(path):
@@ -47,6 +125,9 @@ static func make_mat(color: Color, roughness: float = 0.72, metallic: float = 0.
 	m.roughness = roughness
 	m.metallic = metallic
 	m.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
+	m.rim_enabled = true
+	m.rim = 0.26
+	m.rim_tint = 0.42
 	if emission_energy > 0.0:
 		m.emission_enabled = true
 		m.emission = emission
@@ -119,12 +200,13 @@ static func build_princess(outfit: Dictionary) -> Dictionary:
 	var cloak_col: Color = outfit.get("cloak", Color(0.54, 0.16, 0.68))
 	var hair_col: Color = outfit.get("hair", Color(0.22, 0.12, 0.08))
 
-	var mat_dress := make_mat(dress_col, 0.64, 0.04)
-	var mat_trim := make_mat(trim_col, 0.36, 0.45, trim_col, 0.06)
-	var mat_cloak := make_mat(cloak_col, 0.72, 0.02)
-	var mat_hair := make_mat(hair_col, 0.58, 0.04)
-	var mat_skin := make_mat(Color(0.96, 0.80, 0.68), 0.74, 0.0)
-	var mat_shoe := make_mat(dress_col.darkened(0.30), 0.45, 0.12)
+	var mat_dress := make_toon_mat(dress_col, 0.54, 0.04, Color.BLACK, 0.0, 0.50)
+	var mat_trim := make_toon_mat(trim_col, 0.30, 0.45, trim_col, 0.12, 0.55)
+	var mat_cloak := make_toon_mat(cloak_col, 0.62, 0.02, Color.BLACK, 0.0, 0.46)
+	var mat_hair := make_toon_mat(hair_col, 0.50, 0.04, Color.BLACK, 0.0, 0.44)
+	var mat_skin := make_toon_mat(Color(0.96, 0.80, 0.68), 0.68, 0.0, Color.BLACK, 0.0, 0.32)
+	var mat_shoe := make_toon_mat(dress_col.darkened(0.28), 0.38, 0.14, Color.BLACK, 0.0, 0.42)
+	var mat_sock := make_toon_mat(Color(0.98, 0.96, 0.94), 0.65, 0.0, Color.BLACK, 0.0, 0.30)
 
 	# Sculpted GLB Ballgown Skirt (y=0.22..0.94, clean bell silhouette!)
 	var gown_mesh := load_glb_mesh("res://assets/models/ballgown.glb")
@@ -157,15 +239,21 @@ static func build_princess(outfit: Dictionary) -> Dictionary:
 	torso.height = 0.42
 	_add_mesh(body_pivot, torso, mat_dress, Vector3(0.0, 1.15, 0.0))
 
-	# White Lace Collar
+	# White Lace Collar + Seamless Skin Neck Cylinder (zero head-to-torso gap!)
 	var collar := TorusMesh.new()
 	collar.inner_radius = 0.13
 	collar.outer_radius = 0.20
-	_add_mesh(body_pivot, collar, make_mat(Color(0.95, 0.92, 0.88), 0.72), Vector3(0.0, 1.35, 0.0), Vector3(PI * 0.5, 0.0, 0.0))
+	_add_mesh(body_pivot, collar, make_toon_mat(Color(0.97, 0.95, 0.92), 0.66, 0.0, Color.BLACK, 0.0, 0.35), Vector3(0.0, 1.35, 0.0), Vector3(PI * 0.5, 0.0, 0.0))
+	var neck := CylinderMesh.new()
+	neck.top_radius = 0.072
+	neck.bottom_radius = 0.082
+	neck.height = 0.16
+	var neck_mi := _add_mesh(body_pivot, neck, mat_skin, Vector3(0.0, 1.40, 0.0))
+	neck_mi.name = "NeckJoint" 
 
 	# Cute Small Royal Shoulder Capelet (NEVER swallows her dress or head!)
 	var cape_pivot := Node3D.new()
-	cape_pivot.position = Vector3(0.0, 1.34, 0.12)
+	cape_pivot.position = Vector3(0.0, 1.35, 0.195)
 	body_pivot.add_child(cape_pivot)
 	var cloak_mesh := load_glb_mesh("res://assets/models/royal_cloak.glb")
 	if cloak_mesh != null:
@@ -246,10 +334,13 @@ static func build_princess(outfit: Dictionary) -> Dictionary:
 	upper_arm.radius = 0.052
 	upper_arm.height = 0.21
 	_add_mesh(left_shoulder, upper_arm, mat_skin, Vector3(-0.03, -0.15, 0.0))
+	var hand_sph := make_sphere(0.058, 16, 12)
 	var left_elbow := Node3D.new()
-	left_elbow.position = Vector3(-0.03, -0.25, 0.0)
+	left_elbow.position = Vector3(-0.03, -0.24, 0.0)
 	left_shoulder.add_child(left_elbow)
-	_add_mesh(left_elbow, upper_arm, mat_skin, Vector3(0.0, -0.11, -0.02), Vector3(-0.22, 0.0, 0.0))
+	_add_mesh(left_elbow, upper_arm, mat_skin, Vector3(0.0, -0.10, -0.02), Vector3(-0.22, 0.0, 0.0))
+	var l_hand := _add_mesh(left_elbow, hand_sph, mat_skin, Vector3(0.0, -0.20, -0.045))
+	l_hand.name = "LeftHand"
 
 	var right_shoulder := Node3D.new()
 	right_shoulder.position = Vector3(0.23, 1.28, 0.0)
@@ -257,9 +348,11 @@ static func build_princess(outfit: Dictionary) -> Dictionary:
 	_add_mesh(right_shoulder, puff, mat_dress, Vector3(0.02, -0.02, 0.0))
 	_add_mesh(right_shoulder, upper_arm, mat_skin, Vector3(0.03, -0.15, 0.0))
 	var right_elbow := Node3D.new()
-	right_elbow.position = Vector3(0.03, -0.25, 0.0)
+	right_elbow.position = Vector3(0.03, -0.24, 0.0)
 	right_shoulder.add_child(right_elbow)
-	_add_mesh(right_elbow, upper_arm, mat_skin, Vector3(0.0, -0.11, -0.02), Vector3(-0.22, 0.0, 0.0))
+	_add_mesh(right_elbow, upper_arm, mat_skin, Vector3(0.0, -0.10, -0.02), Vector3(-0.22, 0.0, 0.0))
+	var r_hand := _add_mesh(right_elbow, hand_sph, mat_skin, Vector3(0.0, -0.20, -0.045))
+	r_hand.name = "RightHand" 
 
 	# Magic Star Wand
 	var wand_root := Node3D.new()
@@ -280,28 +373,38 @@ static func build_princess(outfit: Dictionary) -> Dictionary:
 	_add_mesh(wand_star, oct, star_mat, Vector3(0.0, 0.02, 0.0))
 	_add_mesh(wand_star, oct, star_mat, Vector3(0.0, -0.02, 0.0), Vector3(0.0, 0.0, PI))
 
-	# 2-Joint Legs
+	# 2-Joint Precision Legs with Seamless White Ankle Socks & Exact Y=0.000 Shoe Sole!
 	var left_hip := Node3D.new()
 	left_hip.position = Vector3(-0.11, 0.40, 0.0)
 	body_pivot.add_child(left_hip)
 	var leg_cap := CapsuleMesh.new()
-	leg_cap.radius = 0.052
-	leg_cap.height = 0.24
-	_add_mesh(left_hip, leg_cap, mat_skin, Vector3(0.0, -0.14, 0.0))
+	leg_cap.radius = 0.054
+	leg_cap.height = 0.26
+	_add_mesh(left_hip, leg_cap, mat_skin, Vector3(0.0, -0.13, 0.0))
 	var left_knee := Node3D.new()
 	left_knee.position = Vector3(0.0, -0.24, 0.0)
 	left_hip.add_child(left_knee)
+	var ankle_sock := CylinderMesh.new()
+	ankle_sock.top_radius = 0.052
+	ankle_sock.bottom_radius = 0.056
+	ankle_sock.height = 0.14
+	var l_sock := _add_mesh(left_knee, ankle_sock, mat_sock, Vector3(0.0, -0.04, 0.0))
+	l_sock.name = "LeftSock"
 	var shoe := make_sphere(0.078)
-	_add_mesh(left_knee, shoe, mat_shoe, Vector3(0.0, -0.11, -0.03), Vector3.ZERO, Vector3(0.9, 0.65, 1.35))
+	var l_shoe := _add_mesh(left_knee, shoe, mat_shoe, Vector3(0.0, -0.109, -0.03), Vector3.ZERO, Vector3(0.92, 0.65, 1.35))
+	l_shoe.name = "LeftShoe"
 
 	var right_hip := Node3D.new()
 	right_hip.position = Vector3(0.11, 0.40, 0.0)
 	body_pivot.add_child(right_hip)
-	_add_mesh(right_hip, leg_cap, mat_skin, Vector3(0.0, -0.14, 0.0))
+	_add_mesh(right_hip, leg_cap, mat_skin, Vector3(0.0, -0.13, 0.0))
 	var right_knee := Node3D.new()
 	right_knee.position = Vector3(0.0, -0.24, 0.0)
 	right_hip.add_child(right_knee)
-	_add_mesh(right_knee, shoe, mat_shoe, Vector3(0.0, -0.11, -0.03), Vector3.ZERO, Vector3(0.9, 0.65, 1.35))
+	var r_sock := _add_mesh(right_knee, ankle_sock, mat_sock, Vector3(0.0, -0.04, 0.0))
+	r_sock.name = "RightSock"
+	var r_shoe := _add_mesh(right_knee, shoe, mat_shoe, Vector3(0.0, -0.109, -0.03), Vector3.ZERO, Vector3(0.92, 0.65, 1.35))
+	r_shoe.name = "RightShoe" 
 
 	# Shield bubble
 	var shield_mesh := MeshInstance3D.new()
@@ -360,6 +463,7 @@ static func build_bubu_buddy() -> Node3D:
 static func build_friend_npc(hat_color: Color) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "FriendNPC"
+	root.add_child(make_contact_shadow(0.68, 0.42))
 	var body := CapsuleMesh.new()
 	body.radius = 0.32
 	body.height = 0.88
@@ -428,6 +532,7 @@ static func build_slime(color: Color, scale_mult: float = 1.0) -> Dictionary:
 
 static func build_mushroom(cap_color: Color, height: float = 1.5, is_bounce_pad: bool = false) -> Node3D:
 	var root := Node3D.new()
+	root.add_child(make_contact_shadow(0.82 if is_bounce_pad else 0.56, 0.40))
 	var stem := CylinderMesh.new()
 	stem.top_radius = 0.24 if not is_bounce_pad else 0.42
 	stem.bottom_radius = 0.34 if not is_bounce_pad else 0.52
@@ -475,6 +580,7 @@ static func build_star_coin() -> Node3D:
 
 static func build_tree(theme: String) -> Node3D:
 	var root := Node3D.new()
+	root.add_child(make_contact_shadow(1.15, 0.34))
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = 0.24
 	trunk.bottom_radius = 0.40
@@ -608,6 +714,7 @@ static func build_lantern_pedestal() -> Node3D:
 static func build_koko_fox() -> Dictionary:
 	var root := Node3D.new()
 	root.name = "KokoSiRubah"
+	root.add_child(make_contact_shadow(0.62, 0.40))
 	var body_pivot := Node3D.new()
 	root.add_child(body_pivot)
 
@@ -728,6 +835,7 @@ static func build_symbol_3d(shape_id: String, scale_mult: float = 1.0) -> Node3D
 
 static func build_pattern_stone(shape_id: String) -> Dictionary:
 	var root := Node3D.new()
+	root.add_child(make_water_foam_ring(1.18, 1.46, -0.34))
 	var body := Node3D.new()
 	root.add_child(body)
 
@@ -794,6 +902,7 @@ static func build_pattern_stone(shape_id: String) -> Dictionary:
 static func build_pattern_board(symbols: Array) -> Node3D:
 	var root := Node3D.new()
 	root.name = "PapanBatu"
+	root.add_child(make_contact_shadow(1.35, 0.34))
 	var count := symbols.size()
 	var board_w := maxf(2.6, float(count) * 1.15 + 0.7)
 
@@ -1047,6 +1156,7 @@ static func build_singing_frog(body_color: Color, is_conductor: bool = false) ->
 static func build_lily_pad(accent_color: Color, frog_color: Color) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "DaunTeratai"
+	root.add_child(make_water_foam_ring(1.34, 1.62, -0.20))
 
 	# Lush emerald lily pad disc
 	var pad := CylinderMesh.new()
@@ -1271,6 +1381,7 @@ static func build_sun_pillar() -> Node3D:
 static func build_mirror_stand() -> Dictionary:
 	var root := Node3D.new()
 	root.name = "CerminBatu"
+	root.add_child(make_contact_shadow(0.95, 0.40))
 	var mat_base := make_mat(Color(0.68, 0.64, 0.58), 0.82)
 	var mat_gold := make_mat(Color(0.96, 0.76, 0.18), 0.28, 0.50, Color(0.96, 0.76, 0.18), 0.20)
 	var mat_glass := make_mat(Color(0.66, 0.92, 1.0), 0.08, 0.35, Color(0.55, 0.88, 1.0), 0.45)
@@ -1321,6 +1432,7 @@ static func build_mirror_stand() -> Dictionary:
 static func build_guardian_sunflower() -> Dictionary:
 	var root := Node3D.new()
 	root.name = "BungaPenjaga"
+	root.add_child(make_contact_shadow(0.88, 0.38))
 	var mat_stem := make_mat(Color(0.20, 0.62, 0.26), 0.78)
 	var mat_center := make_mat(Color(0.46, 0.26, 0.12), 0.72)
 	var mat_petal_dim := make_mat(Color(0.76, 0.64, 0.28), 0.65)
@@ -1488,6 +1600,7 @@ static func build_leaf_bundle() -> Node3D:
 static func build_sorting_basket(item_type: String) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "Keranjang_" + item_type
+	root.add_child(make_contact_shadow(0.95, 0.40))
 	var mat_wicker := make_mat(Color(0.72, 0.48, 0.24), 0.82)
 	var mat_rim := make_mat(Color(0.56, 0.35, 0.16), 0.80)
 	var mat_inner := make_mat(Color(0.36, 0.22, 0.10), 0.92)
@@ -1554,6 +1667,7 @@ static func build_sorting_basket(item_type: String) -> Dictionary:
 
 static func build_wooden_crate(scale_mult: float = 1.0) -> Node3D:
 	var root := Node3D.new()
+	root.add_child(make_contact_shadow(0.82 * scale_mult, 0.38))
 	var mat_wood := make_mat(Color(0.64, 0.42, 0.22), 0.85)
 	var mat_frame := make_mat(Color(0.46, 0.28, 0.14), 0.85)
 	var s: float = 1.25 * scale_mult
@@ -1568,6 +1682,7 @@ static func build_wooden_crate(scale_mult: float = 1.0) -> Node3D:
 
 static func build_lantern_post() -> Node3D:
 	var root := Node3D.new()
+	root.add_child(make_contact_shadow(0.55, 0.38))
 	var mat_wood := make_mat(Color(0.44, 0.27, 0.14), 0.84)
 	var mat_glow := make_mat(Color(1.0, 0.90, 0.42), 0.15, 0.0, Color(1.0, 0.84, 0.30), 1.35)
 	var post := CylinderMesh.new()
@@ -1655,6 +1770,7 @@ static func build_hollow_tree_backdrop() -> Node3D:
 static func build_great_tree() -> Dictionary:
 	var root := Node3D.new()
 	root.name = "PohonBesar"
+	root.add_child(make_contact_shadow(3.10, 0.44))
 	var mat_bark := make_mat(Color(0.42, 0.25, 0.14), 0.90)
 	var mat_chilly := make_mat(Color(0.44, 0.56, 0.80), 0.78)
 	var mat_heart_dim := make_mat(Color(0.55, 0.62, 0.78), 0.45)

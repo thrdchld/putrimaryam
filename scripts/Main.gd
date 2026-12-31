@@ -43,9 +43,10 @@ var walk_cycle: float = 0.0
 var step_sound_cd: float = 0.0
 var wrong_bounce_cd: float = 0.0
 
-const MOVE_SPEED := 7.4
-const GRAVITY := 24.0
-const JUMP_VEL := 10.8
+const MOVE_SPEED := 7.8
+const GRAVITY := 30.0
+const FALL_GRAVITY_MULT := 1.55
+const JUMP_VEL := 12.2
 const COYOTE_TIME := 0.14
 const JUMP_BUFFER := 0.14
 
@@ -136,6 +137,14 @@ var bookshelf_fs_btn: Button
 var pause_fs_btn: Button
 var _audio_unlocked: bool = false
 var _using_gamepad: bool = false
+var player_shadow: MeshInstance3D
+var _was_grounded: bool = true
+var _squash_vec: Vector3 = Vector3.ONE
+var title_cover_bg: TextureRect
+var title_sound_btn: Button
+var title_fs_btn: Button
+var _autotest_move: Vector2 = Vector2.ZERO
+var _autotest_active: bool = false
 var pc_hint_pill: PanelContainer
 var pc_hint_lbl: Label
 var forest_gate: Dictionary = {}
@@ -156,6 +165,7 @@ var ui_layer: CanvasLayer
 var title_overlay: Control
 var title_tap_lbl: Label
 var bookshelf_overlay: Control
+var bookshelf_cards_row: Container
 var gallery_overlay: Control
 var victory_overlay: Control
 var pause_overlay: Control
@@ -204,7 +214,15 @@ func _ready() -> void:
 	_build_all_ui()
 
 	var args := OS.get_cmdline_user_args()
-	if args.has("--verify-ch5"):
+	_build_player_drop_shadow()
+	if args.has("--autotest"):
+		_verify_mode = true
+		_autotest_active = true
+		call_deferred("_run_autotest")
+	elif args.has("--verify-v3-shots"):
+		_verify_mode = true
+		call_deferred("_run_v3_shots")
+	elif args.has("--verify-ch5"):
 		_verify_mode = true
 		call_deferred("_run_verify_ch5")
 	elif args.has("--verify-ch4"):
@@ -246,7 +264,7 @@ func _setup_lighting_and_camera() -> void:
 	sun_light = DirectionalLight3D.new()
 	sun_light.light_color = Color(1.0, 0.95, 0.84)
 	sun_light.light_energy = 0.48
-	sun_light.shadow_enabled = true
+	sun_light.shadow_enabled = false
 	sun_light.shadow_bias = 0.04
 	sun_light.rotation_degrees = Vector3(-48.0, -32.0, 0.0)
 	add_child(sun_light)
@@ -671,63 +689,124 @@ func _build_title_overlay() -> void:
 	title_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui_layer.add_child(title_overlay)
 
-	# Top-center storybook title banner (leaves 3D Putri Maryam & Koko visible!)
+	# Full-bleed Pixar-style Key Art Cover!
+	title_cover_bg = TextureRect.new()
+	title_cover_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	title_cover_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	title_cover_bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	if ResourceLoader.exists("res://assets/ui/cover_key_art.png"):
+		title_cover_bg.texture = load("res://assets/ui/cover_key_art.png")
+	title_overlay.add_child(title_cover_bg)
+
+	# Soft top & bottom scrim bands for effortless title & button readability
+	var top_scrim := ColorRect.new()
+	top_scrim.anchor_left = 0.0
+	top_scrim.anchor_right = 1.0
+	top_scrim.anchor_top = 0.0
+	top_scrim.anchor_bottom = 0.28
+	top_scrim.color = Color(0.10, 0.04, 0.18, 0.36)
+	top_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_overlay.add_child(top_scrim)
+
+	var bot_scrim := ColorRect.new()
+	bot_scrim.anchor_left = 0.0
+	bot_scrim.anchor_right = 1.0
+	bot_scrim.anchor_top = 0.78
+	bot_scrim.anchor_bottom = 1.0
+	bot_scrim.color = Color(0.08, 0.04, 0.14, 0.56)
+	bot_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_overlay.add_child(bot_scrim)
+
+	# Top-center royal title header with crown emblem
 	var top_box := VBoxContainer.new()
-	top_box.anchor_left = 0.12
-	top_box.anchor_right = 0.88
+	top_box.anchor_left = 0.10
+	top_box.anchor_right = 0.90
 	top_box.anchor_top = 0.02
-	top_box.anchor_bottom = 0.24
+	top_box.anchor_bottom = 0.27
 	top_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	top_box.add_theme_constant_override("separation", 8)
+	top_box.add_theme_constant_override("separation", 4)
+	top_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title_overlay.add_child(top_box)
+
+	if ResourceLoader.exists("res://assets/ui/logo_crown.png"):
+		var crown := TextureRect.new()
+		crown.texture = load("res://assets/ui/logo_crown.png")
+		crown.custom_minimum_size = Vector2(56, 40)
+		crown.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		crown.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		crown.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		crown.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		top_box.add_child(crown)
 
 	var main_title := Label.new()
 	main_title.text = BookData.GAME_TITLE.to_upper()
 	main_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	main_title.add_theme_font_size_override("font_size", 56)
+	main_title.add_theme_font_size_override("font_size", 54)
 	main_title.add_theme_color_override("font_color", Color(1.0, 0.95, 0.72))
-	main_title.add_theme_color_override("font_outline_color", Color(0.36, 0.12, 0.28))
-	main_title.add_theme_constant_override("outline_size", 12)
+	main_title.add_theme_color_override("font_outline_color", Color(0.32, 0.10, 0.26))
+	main_title.add_theme_constant_override("outline_size", 14)
+	main_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_box.add_child(main_title)
 
 	var sub_pill := PanelContainer.new()
 	sub_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	sub_pill.add_theme_stylebox_override("panel", _make_pill_style(Color(0.58, 0.18, 0.38, 0.92), Color(0.98, 0.82, 0.30), 3, 20))
+	sub_pill.add_theme_stylebox_override("panel", _make_pill_style(Color(0.56, 0.16, 0.38, 0.92), Color(0.98, 0.82, 0.30), 3, 20))
+	sub_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_box.add_child(sub_pill)
 
 	var sub_lbl := Label.new()
 	sub_lbl.text = BookData.COVER_TAGLINE
-	sub_lbl.add_theme_font_size_override("font_size", 24)
+	sub_lbl.add_theme_font_size_override("font_size", 21)
 	sub_lbl.add_theme_color_override("font_color", Color(1.0, 0.97, 0.88))
 	sub_pill.add_child(sub_lbl)
 
-	# Bottom pulsing prompt
+	# Bottom-center Real Game Main Menu Action Bar!
 	var bot := CenterContainer.new()
 	bot.anchor_left = 0.0
 	bot.anchor_right = 1.0
-	bot.anchor_top = 0.80
-	bot.anchor_bottom = 0.94
+	bot.anchor_top = 0.81
+	bot.anchor_bottom = 0.97
 	title_overlay.add_child(bot)
 
-	var cta := PanelContainer.new()
-	cta.add_theme_stylebox_override("panel", _make_pill_style(Color(0.92, 0.44, 0.08, 0.95), Color(1.0, 0.96, 0.80), 4, 24))
-	bot.add_child(cta)
+	var menu_row := HBoxContainer.new()
+	menu_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	menu_row.add_theme_constant_override("separation", 14)
+	bot.add_child(menu_row)
 
-	title_tap_lbl = Label.new()
-	title_tap_lbl.text = "Ketuk Layar untuk Membuka Rak Buku"
-	title_tap_lbl.add_theme_font_size_override("font_size", 24)
-	title_tap_lbl.add_theme_color_override("font_color", Color.WHITE)
-	cta.add_child(title_tap_lbl)
+	var btn_play := _make_styled_btn("Mulai Bermain!", Color(0.94, 0.44, 0.08), Vector2(248, 60), 24)
+	btn_play.pressed.connect(func():
+		audio.play("click")
+		active_book_id = "book_01"
+		_refresh_chapter_select()
+		_enter_state(AppState.CHAPTER_SELECT)
+	)
+	menu_row.add_child(btn_play)
 
-	var tap := Button.new()
-	tap.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	tap.flat = true
-	tap.focus_mode = Control.FOCUS_NONE
-	tap.pressed.connect(func():
+	var btn_shelf := _make_styled_btn("Rak Buku", Color(0.56, 0.28, 0.14), Vector2(165, 54), 20)
+	btn_shelf.pressed.connect(func():
 		audio.play("click")
 		_enter_state(AppState.BOOKSHELF)
 	)
-	title_overlay.add_child(tap)
+	menu_row.add_child(btn_shelf)
+
+	var btn_gal := _make_styled_btn("Galeri", Color(0.22, 0.52, 0.80), Vector2(145, 54), 20)
+	btn_gal.pressed.connect(func():
+		audio.play("click")
+		_refresh_gallery()
+		_enter_state(AppState.GALLERY)
+	)
+	menu_row.add_child(btn_gal)
+
+	title_sound_btn = _make_styled_btn("Suara: OFF" if audio.muted else "Suara: ON", Color(0.22, 0.60, 0.34), Vector2(155, 54), 19)
+	title_sound_btn.pressed.connect(_toggle_sound_muted)
+	menu_row.add_child(title_sound_btn)
+
+	if OS.has_feature("web") or OS.has_feature("pc"):
+		title_fs_btn = _make_styled_btn("Layar Penuh", Color(0.40, 0.32, 0.68), Vector2(165, 54), 18)
+		title_fs_btn.pressed.connect(_toggle_fullscreen)
+		menu_row.add_child(title_fs_btn)
+
+	title_tap_lbl = null
 
 func _build_bookshelf_overlay() -> void:
 	bookshelf_overlay = Control.new()
@@ -794,6 +873,7 @@ func _build_bookshelf_overlay() -> void:
 		g.add_theme_constant_override("v_separation", 22)
 		shelf_grid = g
 	shelf_center.add_child(shelf_grid)
+	bookshelf_cards_row = shelf_grid
 
 	book_buttons.clear()
 	for bk in books:
@@ -804,7 +884,7 @@ func _build_bookshelf_overlay() -> void:
 		var done_cnt: int = save_mgr.get_completed_count(bk_id)
 
 		var card := PanelContainer.new()
-		card.custom_minimum_size = Vector2(360 if books.size() == 1 else 305, 390)
+		card.custom_minimum_size = Vector2(300, 385)
 		var c_bg := Color(0.98, 0.94, 0.84) if is_active else Color(0.24, 0.17, 0.16, 0.92)
 		var c_bd := Color(0.96, 0.76, 0.22) if is_active else Color(0.50, 0.42, 0.38)
 		card.add_theme_stylebox_override("panel", _make_pill_style(c_bg, c_bd, 4 if is_active else 2, 18))
@@ -823,7 +903,7 @@ func _build_bookshelf_overlay() -> void:
 		cv.add_child(tag_l)
 
 		var img := TextureRect.new()
-		img.custom_minimum_size = Vector2(270 if books.size() == 1 else 245, 155)
+		img.custom_minimum_size = Vector2(245, 150)
 		img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		if ResourceLoader.exists(str(bk.get("cover", ""))):
@@ -865,11 +945,60 @@ func _build_bookshelf_overlay() -> void:
 			soon_lbl.add_theme_color_override("font_color", Color(0.86, 0.74, 0.44))
 			cv.add_child(soon_lbl)
 
+	for teaser in [
+		{"tag": "BUKU 2", "title": "Misteri Menara Awan", "desc": "Petualangan baru di negeri awan pelangi bersama Bubu & Koko!"},
+		{"tag": "BUKU 3", "title": "Pulau Bintang Jatuh", "desc": "Menjelajahi teluk bercahaya mencari pecahan bintang istana!"},
+	]:
+		var tc := PanelContainer.new()
+		tc.custom_minimum_size = Vector2(285, 385)
+		tc.add_theme_stylebox_override("panel", _make_pill_style(Color(0.24, 0.16, 0.20, 0.92), Color(0.68, 0.56, 0.42), 3, 18))
+		var tv := VBoxContainer.new()
+		tv.alignment = BoxContainer.ALIGNMENT_CENTER
+		tv.add_theme_constant_override("separation", 12)
+		tc.add_child(tv)
+		var ttag := Label.new()
+		ttag.text = str(teaser["tag"])
+		ttag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ttag.add_theme_font_size_override("font_size", 17)
+		ttag.add_theme_color_override("font_color", Color(0.95, 0.78, 0.42))
+		tv.add_child(ttag)
+		var ttitle := Label.new()
+		ttitle.text = str(teaser["title"])
+		ttitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ttitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ttitle.add_theme_font_size_override("font_size", 22)
+		ttitle.add_theme_color_override("font_color", Color(0.98, 0.94, 0.86))
+		tv.add_child(ttitle)
+		var tdesc := Label.new()
+		tdesc.text = str(teaser["desc"])
+		tdesc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tdesc.add_theme_font_size_override("font_size", 15)
+		tdesc.add_theme_color_override("font_color", Color(0.82, 0.76, 0.72))
+		tv.add_child(tdesc)
+		var tbadge := PanelContainer.new()
+		tbadge.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		tbadge.add_theme_stylebox_override("panel", _make_pill_style(Color(0.36, 0.26, 0.34), Color(0.85, 0.72, 0.48), 2, 14))
+		var tbl := Label.new()
+		tbl.text = "Segera Hadir"
+		tbl.add_theme_font_size_override("font_size", 16)
+		tbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.72))
+		tbadge.add_child(tbl)
+		tv.add_child(tbadge)
+		shelf_grid.add_child(tc)
+
 	# Bottom action bar: Galeri Buku & Suara
 	var bar := HBoxContainer.new()
 	bar.alignment = BoxContainer.ALIGNMENT_CENTER
 	bar.add_theme_constant_override("separation", 18)
 	root_v.add_child(bar)
+
+	var btn_cov := _make_styled_btn("< Cover", Color(0.56, 0.28, 0.14), Vector2(140, 48), 19)
+	btn_cov.pressed.connect(func():
+		audio.play("click")
+		_enter_state(AppState.TITLE)
+	)
+	bar.add_child(btn_cov)
 
 	var btn_gal := _make_styled_btn("Galeri Halaman Buku", Color(0.24, 0.54, 0.80), Vector2(250, 48), 19)
 	btn_gal.pressed.connect(func():
@@ -1564,7 +1693,7 @@ func _enter_state(new_state: AppState) -> void:
 		audio.set_ducked(state == AppState.STORY_BOOK or state == AppState.DIALOGUE)
 	if state == AppState.PAUSED and pause_restart_btn != null:
 		pause_restart_btn.text = "Ulangi Bab %d" % current_chapter_num
-	if state == AppState.PAUSED or state == AppState.BOOKSHELF:
+	if state == AppState.PAUSED or state == AppState.BOOKSHELF or state == AppState.TITLE:
 		_sync_sound_buttons()
 	if state != AppState.STORY_BOOK and audio != null:
 		audio.stop_narration()
@@ -1912,7 +2041,10 @@ func _on_bubu_hint_pressed() -> void:
 # ============================================================================
 
 func _process(delta: float) -> void:
+	delta = minf(delta, 0.033)
 	_time_elapsed += delta
+	if player_shadow != null:
+		player_shadow.visible = (state == AppState.PLAYING or state == AppState.DIALOGUE or state == AppState.CAMERA_PAN)
 	_update_particles(delta)
 	_animate_world_props(delta)
 
@@ -1974,8 +2106,8 @@ func _step_player(delta: float) -> void:
 
 	var target_vx := move_2d.x * MOVE_SPEED
 	var target_vz := move_2d.y * MOVE_SPEED
-	player_vel.x = lerpf(player_vel.x, target_vx, minf(1.0, delta * 14.0))
-	player_vel.z = lerpf(player_vel.z, target_vz, minf(1.0, delta * 14.0))
+	player_vel.x = lerpf(player_vel.x, target_vx, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
+	player_vel.z = lerpf(player_vel.z, target_vz, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
 
 	# Forgiving Coyote Time + Jump Buffering
 	if is_grounded:
@@ -1988,7 +2120,7 @@ func _step_player(delta: float) -> void:
 		audio.play("jump", -4.0)
 		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 5)
 
-	player_vel.y -= GRAVITY * delta
+	player_vel.y -= GRAVITY * (FALL_GRAVITY_MULT if player_vel.y < 0.0 else 1.0) * delta
 	var next_pos := player_pos + player_vel * delta
 
 	# Natural Hedge/Fence Boundaries (X: -6.8..+6.8, Z: -45.6..+10.5)
@@ -2024,7 +2156,7 @@ func _step_player(delta: float) -> void:
 				for st in rows[ri]:
 					var sp: Vector3 = st["pos"]
 					var d2 := Vector2(next_pos.x - sp.x, next_pos.z - sp.z).length()
-					if d2 <= 1.32:
+					if d2 <= 1.45:
 						ground_y = 0.04
 						landed_stone = st
 						landed_bridge_idx = bi
@@ -2258,27 +2390,59 @@ func _animate_princess(delta: float, speed: float) -> void:
 	var rt: Node3D = princess_rig["right_tail_pivot"]
 	var ws: Node3D = princess_rig["wand_star"]
 
-	ws.rotation.y += delta * 2.6
-	if speed > 0.45 and is_grounded:
-		walk_cycle += delta * speed * 1.9
-		var sw := sin(walk_cycle) * 0.58
+	# Squash & Stretch on Jump Takeoff / Touchdown (Mario/Kirby game-feel!)
+	if _was_grounded and not is_grounded and player_vel.y > 2.0:
+		_squash_vec = Vector3(0.86, 1.18, 0.86)
+	elif not _was_grounded and is_grounded:
+		_squash_vec = Vector3(1.20, 0.80, 1.20)
+		_spawn_spark_burst(player_pos + Vector3(0.0, 0.08, 0.0), Color(0.98, 0.94, 0.80), 4)
+	_was_grounded = is_grounded
+	_squash_vec = _squash_vec.lerp(Vector3.ONE, minf(1.0, delta * 14.0))
+	body_pivot.scale = _squash_vec
+
+	# Track Nintendo-style Ground Drop-Shadow directly under Putri Maryam
+	if player_shadow != null and player_shadow.visible:
+		var h_above := maxf(0.0, player_pos.y)
+		player_shadow.position = Vector3(player_pos.x, 0.04, player_pos.z)
+		var sc := clampf(1.0 - h_above * 0.14, 0.42, 1.0)
+		player_shadow.scale = Vector3(sc, 1.0, sc)
+
+	ws.rotation.y += delta * 2.8
+	if not is_grounded:
+		# Expressive Mid-Air Jump Pose (arms raised, legs tucked, pigtails up!)
+		var rise_t := clampf(player_vel.y / JUMP_VEL, -1.0, 1.0)
+		ls.rotation.x = lerpf(ls.rotation.x, -1.05 - rise_t * 0.25, minf(1.0, delta * 16.0))
+		rs.rotation.x = lerpf(rs.rotation.x, -1.30 - rise_t * 0.20, minf(1.0, delta * 16.0))
+		lh.rotation.x = lerpf(lh.rotation.x, 0.45, minf(1.0, delta * 14.0))
+		rh.rotation.x = lerpf(rh.rotation.x, -0.35, minf(1.0, delta * 14.0))
+		body_pivot.rotation.x = lerpf(body_pivot.rotation.x, -0.10, minf(1.0, delta * 12.0))
+		lt.rotation.z = lerpf(lt.rotation.z, 0.34, minf(1.0, delta * 12.0))
+		rt.rotation.z = lerpf(rt.rotation.z, -0.34, minf(1.0, delta * 12.0))
+	elif speed > 0.45:
+		# Lively Storybook Run Cycle with forward lean
+		walk_cycle += delta * speed * 2.1
+		var sw := sin(walk_cycle) * 0.62
 		lh.rotation.x = sw
 		rh.rotation.x = -sw
-		ls.rotation.x = -sw * 0.65
-		rs.rotation.x = sw * 0.65
-		body_pivot.position.y = absf(sin(walk_cycle)) * 0.08
-		lt.rotation.z = 0.14 + sin(walk_cycle) * 0.12
-		rt.rotation.z = -0.14 - sin(walk_cycle) * 0.12
+		ls.rotation.x = -sw * 0.70
+		rs.rotation.x = sw * 0.70
+		body_pivot.position.y = absf(sin(walk_cycle)) * 0.10
+		body_pivot.rotation.x = lerpf(body_pivot.rotation.x, -0.11, minf(1.0, delta * 12.0))
+		lt.rotation.z = 0.16 + sin(walk_cycle) * 0.16
+		rt.rotation.z = -0.16 - sin(walk_cycle) * 0.16
 		step_sound_cd -= delta
 		if step_sound_cd <= 0.0:
 			audio.play("step", -14.0)
-			step_sound_cd = 0.28
+			step_sound_cd = 0.25
 	else:
-		lh.rotation.x = lerpf(lh.rotation.x, 0.0, minf(1.0, delta * 10.0))
-		rh.rotation.x = lerpf(rh.rotation.x, 0.0, minf(1.0, delta * 10.0))
-		ls.rotation.x = lerpf(ls.rotation.x, 0.0, minf(1.0, delta * 10.0))
-		rs.rotation.x = lerpf(rs.rotation.x, 0.0, minf(1.0, delta * 10.0))
+		lh.rotation.x = lerpf(lh.rotation.x, 0.0, minf(1.0, delta * 12.0))
+		rh.rotation.x = lerpf(rh.rotation.x, 0.0, minf(1.0, delta * 12.0))
+		ls.rotation.x = lerpf(ls.rotation.x, 0.0, minf(1.0, delta * 12.0))
+		rs.rotation.x = lerpf(rs.rotation.x, 0.0, minf(1.0, delta * 12.0))
+		body_pivot.rotation.x = lerpf(body_pivot.rotation.x, 0.0, minf(1.0, delta * 10.0))
 		body_pivot.position.y = sin(_time_elapsed * 2.4) * 0.03
+		lt.rotation.z = lerpf(lt.rotation.z, 0.12, minf(1.0, delta * 10.0))
+		rt.rotation.z = lerpf(rt.rotation.z, -0.12, minf(1.0, delta * 10.0))
 
 	# Bubu orbits cheerfully beside Maryam (or flies over to hint stone!)
 	if bubu_hint_timer > 0.0:
@@ -2645,8 +2809,8 @@ func _step_player_ch2(delta: float) -> void:
 
 	var move_2d := _get_move_input_2d()
 
-	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * 14.0))
-	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * 14.0))
+	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
+	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
 
 	if is_grounded:
 		coyote_timer = COYOTE_TIME
@@ -2658,7 +2822,7 @@ func _step_player_ch2(delta: float) -> void:
 		audio.play("jump", -4.0)
 		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 5)
 
-	player_vel.y -= GRAVITY * delta
+	player_vel.y -= GRAVITY * (FALL_GRAVITY_MULT if player_vel.y < 0.0 else 1.0) * delta
 	var next_pos := player_pos + player_vel * delta
 	next_pos.x = clampf(next_pos.x, -6.5, 6.5)
 	next_pos.z = clampf(next_pos.z, -17.0, 9.0)
@@ -3262,8 +3426,8 @@ func _step_player_ch3(delta: float) -> void:
 
 	var move_2d := _get_move_input_2d()
 
-	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * 14.0))
-	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * 14.0))
+	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
+	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
 
 	if is_grounded:
 		coyote_timer = COYOTE_TIME
@@ -3275,7 +3439,7 @@ func _step_player_ch3(delta: float) -> void:
 		audio.play("jump", -4.0)
 		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 5)
 
-	player_vel.y -= GRAVITY * delta
+	player_vel.y -= GRAVITY * (FALL_GRAVITY_MULT if player_vel.y < 0.0 else 1.0) * delta
 	var next_pos := player_pos + player_vel * delta
 	next_pos.x = clampf(next_pos.x, -6.5, 6.5)
 	next_pos.z = clampf(next_pos.z, -31.0, 7.8)
@@ -3923,8 +4087,8 @@ func _step_player_ch4(delta: float) -> void:
 
 	var move_2d := _get_move_input_2d()
 
-	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * 14.0))
-	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * 14.0))
+	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
+	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
 
 	if is_grounded:
 		coyote_timer = COYOTE_TIME
@@ -3936,7 +4100,7 @@ func _step_player_ch4(delta: float) -> void:
 		audio.play("jump", -4.0)
 		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 5)
 
-	player_vel.y -= GRAVITY * delta
+	player_vel.y -= GRAVITY * (FALL_GRAVITY_MULT if player_vel.y < 0.0 else 1.0) * delta
 	var next_pos := player_pos + player_vel * delta
 	next_pos.x = clampf(next_pos.x, -6.4, 6.4)
 	next_pos.z = clampf(next_pos.z, -7.8, 6.2)
@@ -4446,8 +4610,8 @@ func _step_player_ch5(delta: float) -> void:
 
 	var move_2d := _get_move_input_2d()
 
-	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * 14.0))
-	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * 14.0))
+	player_vel.x = lerpf(player_vel.x, move_2d.x * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
+	player_vel.z = lerpf(player_vel.z, move_2d.y * MOVE_SPEED, minf(1.0, delta * (22.0 if is_grounded else 14.0)))
 
 	if is_grounded:
 		coyote_timer = COYOTE_TIME
@@ -4459,7 +4623,7 @@ func _step_player_ch5(delta: float) -> void:
 		audio.play("jump", -4.0)
 		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 5)
 
-	player_vel.y -= GRAVITY * delta
+	player_vel.y -= GRAVITY * (FALL_GRAVITY_MULT if player_vel.y < 0.0 else 1.0) * delta
 	var next_pos := player_pos + player_vel * delta
 	next_pos.x = clampf(next_pos.x, -7.2, 7.2)
 	next_pos.z = clampf(next_pos.z, -5.2, 6.8)
@@ -4569,8 +4733,12 @@ func _sync_sound_buttons() -> void:
 		bookshelf_sound_btn.text = lbl
 	if pause_sound_btn != null:
 		pause_sound_btn.text = lbl
+	if title_sound_btn != null:
+		title_sound_btn.text = lbl
 
 func _get_move_input_2d() -> Vector2:
+	if _autotest_active and _autotest_move.length() > 0.05:
+		return _autotest_move.limit_length(1.0)
 	var move_2d := joystick.output
 	var kb := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
@@ -4619,6 +4787,8 @@ func _sync_fullscreen_buttons() -> void:
 		bookshelf_fs_btn.text = lbl
 	if pause_fs_btn != null:
 		pause_fs_btn.text = lbl
+	if title_fs_btn != null:
+		title_fs_btn.text = lbl
 
 func _sync_pc_hint_pill() -> void:
 	if pc_hint_pill == null or pc_hint_lbl == null:
@@ -4657,3 +4827,149 @@ func _find_first_focusable_button(node: Node) -> Button:
 		if found != null:
 			return found
 	return null
+
+func _build_player_drop_shadow() -> void:
+	player_shadow = MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.56
+	cyl.bottom_radius = 0.56
+	cyl.height = 0.02
+	cyl.radial_segments = 20
+	player_shadow.mesh = cyl
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.06, 0.08, 0.14, 0.42)
+	player_shadow.material_override = mat
+	player_shadow.visible = false
+	add_child(player_shadow)
+
+func _run_autotest() -> void:
+	var pass_count := 0
+	var fail_list: Array[String] = []
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/output"
+
+	# TEST 1: Cover Key Art & Title Screen
+	_enter_state(AppState.TITLE)
+	for _i in range(4):
+		await get_tree().process_frame
+	if title_cover_bg != null and title_cover_bg.texture != null and title_overlay.visible:
+		pass_count += 1
+		print("AUTOTEST [PASS] Cover Key Art loaded & visible")
+	else:
+		fail_list.append("Cover Key Art missing or hidden")
+	var img1 := get_viewport().get_texture().get_image()
+	if img1 != null:
+		img1.save_png(out_dir + "/v3_shot_1_cover.png")
+
+	# TEST 2: Bookshelf Multi-Book UI (Buku 1 + Teasers)
+	_enter_state(AppState.BOOKSHELF)
+	for _i in range(4):
+		await get_tree().process_frame
+	if bookshelf_cards_row != null and bookshelf_cards_row.get_child_count() >= 3:
+		pass_count += 1
+		print("AUTOTEST [PASS] Bookshelf populated with %d book slots" % bookshelf_cards_row.get_child_count())
+	else:
+		fail_list.append("Bookshelf missing teaser cards")
+	var img2 := get_viewport().get_texture().get_image()
+	if img2 != null:
+		img2.save_png(out_dir + "/v3_shot_2_bookshelf.png")
+
+	# TEST 3: Audio & All 10 Indonesian Narration Assets
+	var nar_ok := 0
+	for ch in range(1, 6):
+		for pg in range(1, 3):
+			var p := "res://assets/audio/nar_b1_ch%d_p%d.ogg" % [ch, pg]
+			if ResourceLoader.exists(p) and load(p) != null:
+				nar_ok += 1
+	if nar_ok == 10 and ResourceLoader.exists("res://assets/audio/bgm_storybook.ogg"):
+		pass_count += 1
+		print("AUTOTEST [PASS] All 10 OGG narrations + OGG BGM verified")
+	else:
+		fail_list.append("Audio assets incomplete (%d/10)" % nar_ok)
+
+	# TEST 4: Physical Movement, Jump Arc, Drop-Shadow & Performance in Bab 1
+	_start_chapter(1)
+	storybook_ui._book_open = false
+	storybook_ui._book_root.visible = false
+	storybook_ui._dlg_open = false
+	storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	var start_p := player_pos
+	_autotest_move = Vector2(0.0, -1.0)
+	var max_y := 0.0
+	var saw_airborne := false
+	var saw_shadow := false
+	for f in range(36):
+		if f == 8:
+			_on_jump_pressed()
+		await get_tree().process_frame
+		max_y = maxf(max_y, player_pos.y)
+		if not is_grounded:
+			saw_airborne = true
+		if player_shadow != null and player_shadow.visible:
+			saw_shadow = true
+	_autotest_move = Vector2.ZERO
+	var moved_dist := Vector2(player_pos.x - start_p.x, player_pos.z - start_p.z).length()
+	if moved_dist >= 1.5 and saw_airborne and max_y >= 1.0 and saw_shadow:
+		pass_count += 1
+		print("AUTOTEST [PASS] Bab 1 physics: moved=%.2fm peak_jump=%.2fm drop_shadow=ON" % [moved_dist, max_y])
+	else:
+		fail_list.append("Bab 1 physics failed (moved=%.2f peak=%.2f air=%s shadow=%s)" % [moved_dist, max_y, str(saw_airborne), str(saw_shadow)])
+	var img3 := get_viewport().get_texture().get_image()
+	if img3 != null:
+		img3.save_png(out_dir + "/v3_shot_3_gameplay.png")
+
+	# TEST 5: Physical Walk & Jump Stability Across Bab 2, 3, 4, 5
+	for ch_num in [2, 3, 4, 5]:
+		_start_chapter(ch_num)
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+		_enter_state(AppState.PLAYING)
+		var sp := player_pos
+		_autotest_move = Vector2(0.7, -0.7)
+		var ch_ok := true
+		for f in range(20):
+			if f == 5:
+				_on_jump_pressed()
+			await get_tree().process_frame
+			if player_pos.y < -3.0 or is_nan(player_pos.x) or is_nan(player_pos.z):
+				ch_ok = false
+		_autotest_move = Vector2.ZERO
+		var d := Vector2(player_pos.x - sp.x, player_pos.z - sp.z).length()
+		if ch_ok and d >= 0.4:
+			pass_count += 1
+			print("AUTOTEST [PASS] Bab %d live movement & bounds OK (moved=%.2fm)" % [ch_num, d])
+		else:
+			fail_list.append("Bab %d movement failed (ok=%s moved=%.2f)" % [ch_num, str(ch_ok), d])
+
+	print("AUTOTEST_SUMMARY: PASSED=%d FAILED=%d" % [pass_count, fail_list.size()])
+	for fl in fail_list:
+		print("AUTOTEST [FAIL] " + fl)
+	if fail_list.is_empty():
+		print("AUTOTEST_ALL_PASSED")
+	get_tree().quit()
+
+func _run_v3_shots() -> void:
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/output"
+	_enter_state(AppState.BOOKSHELF)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v3_shot_2_bookshelf.png")
+	_start_chapter(1)
+	storybook_ui._book_open = false
+	storybook_ui._book_root.visible = false
+	storybook_ui._dlg_open = false
+	storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	player_pos = Vector3(0.0, 0.9, 5.2)
+	player_vel = Vector3(0.0, 5.0, -3.0)
+	is_grounded = false
+	_animate_princess(0.016, 4.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v3_shot_3_gameplay.png")
+	print("V3_SHOTS_OK")
+	get_tree().quit()

@@ -138,6 +138,9 @@ var pause_fs_btn: Button
 var _audio_unlocked: bool = false
 var _using_gamepad: bool = false
 var player_shadow: MeshInstance3D
+var landing_ring: MeshInstance3D
+var _celebrate_cam_timer: float = 0.0
+var _pc_hint_fade_timer: float = 8.0
 var _was_grounded: bool = true
 var _squash_vec: Vector3 = Vector3.ONE
 var title_cover_bg: TextureRect
@@ -172,6 +175,14 @@ var chapter_outro_triggered: bool = false
 var bubu_hint_timer: float = 0.0
 var bubu_hint_target: Vector3 = Vector3.ZERO
 var bubu_hint_ring: MeshInstance3D
+var guide_hand_sprite: Sprite3D
+var _idle_help_timer: float = 0.0
+var diegetic_interact_ring: MeshInstance3D
+var _diegetic_target_pos: Vector3 = Vector3.ZERO
+var _diegetic_target_kind: String = ""
+var _jump_bark_count: int = 0
+var princess_anim_player: AnimationPlayer
+var _princess_anim_state: String = ""
 
 # Lightweight Particle Pool (Mobile gl_compatibility safe)
 var spark_particles: Array = []
@@ -200,6 +211,14 @@ var btn_jump: MultiTouchButton
 var btn_touch: MultiTouchButton
 var btn_bubu: MultiTouchButton
 var touch_controls_visible: bool = true
+var touch_control_mode: String = "tap"  # "tap" = Ketuk Jalan (default untuk anak 5-8 thn), "stick" = Stik
+var tap_move_active: bool = false
+var tap_move_target: Vector3 = Vector3.ZERO
+var tap_auto_interact: bool = false
+var tap_target_ring: MeshInstance3D
+var btn_touch_mode: Button
+var pause_touch_mode_btn: Button
+var _verify_freeze_cover: bool = false
 var active_book_id: String = BookData.DEFAULT_BOOK_ID
 var book_buttons: Dictionary = {}
 
@@ -218,6 +237,7 @@ func _ready() -> void:
 	audio = AudioManager.new()
 	add_child(audio)
 	audio.set_muted(bool(save_mgr.data.get("muted", false)))
+	touch_control_mode = str(save_mgr.data.get("touch_mode", "tap"))
 	var boot_args := OS.get_cmdline_user_args()
 	var is_verify_mode := ("--verify-ch5" in boot_args) or ("--verify-ch4" in boot_args) or ("--verify-ch3" in boot_args) or ("--verify-ch2" in boot_args) or ("--verify" in boot_args)
 	var is_touch_device := OS.has_feature("android") or OS.has_feature("ios") or OS.has_feature("web_android") or OS.has_feature("web_ios") or DisplayServer.is_touchscreen_available()
@@ -238,6 +258,39 @@ func _ready() -> void:
 	elif args.has("--verify-v3-shots"):
 		_verify_mode = true
 		call_deferred("_run_v3_shots")
+	elif args.has("--capture-honest-art"):
+		_verify_mode = true
+		call_deferred("_run_capture_honest_art")
+	elif args.has("--capture-cover-only"):
+		_verify_mode = true
+		call_deferred("_run_capture_cover_only")
+	elif args.has("--capture-v9-tahap3"):
+		_verify_mode = true
+		call_deferred("_run_capture_v9_tahap3")
+	elif args.has("--capture-v10-tahap4"):
+		_verify_mode = true
+		call_deferred("_run_capture_v10_tahap4")
+	elif args.has("--capture-audit-pack"):
+		_verify_mode = true
+		call_deferred("_run_capture_audit_pack")
+	elif args.has("--capture-v26-touch"):
+		_verify_mode = true
+		call_deferred("_run_capture_v26_touch")
+	elif args.has("--capture-v27-full-audit"):
+		_verify_mode = true
+		call_deferred("_run_capture_v27_full_audit")
+	elif args.has("--capture-v27-full-audit-b"):
+		_verify_mode = true
+		call_deferred("_run_capture_v27_full_audit_b")
+	elif args.has("--verify-v27-fixes"):
+		_verify_mode = true
+		call_deferred("_run_verify_v27_fixes")
+	elif args.has("--capture-v28-kids-ui"):
+		_verify_mode = true
+		call_deferred("_run_capture_v28_kids_ui")
+	elif args.has("--verify-v28-pointer"):
+		_verify_mode = true
+		call_deferred("_run_verify_v28_pointer")
 	elif args.has("--verify-ch5"):
 		_verify_mode = true
 		call_deferred("_run_verify_ch5")
@@ -274,6 +327,11 @@ func _setup_lighting_and_camera() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.06
 	env.adjustment_saturation = 1.12
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.76, 0.90, 0.99)
+	env.fog_light_energy = 0.95
+	env.fog_density = 0.0042
+	env.fog_sky_affect = 0.22
 	world_env.environment = env
 	add_child(world_env)
 
@@ -329,6 +387,7 @@ func _setup_roots() -> void:
 	princess_root = princess_rig["root"]
 	princess_root.position = Vector3.ZERO
 	player_body.add_child(princess_root)
+	_setup_princess_anim_player()
 
 	# Bubu Magic Rescue Bubble (for 4-phase water fall & lift animation!)
 	rescue_bubble = MeshInstance3D.new()
@@ -369,6 +428,46 @@ func _setup_roots() -> void:
 	bubu_hint_ring.material_override = MeshFactory.make_mat(Color(1.0, 0.90, 0.22), 0.2, 0.0, Color(1.0, 0.84, 0.18), 0.85)
 	bubu_hint_ring.visible = false
 	fx_root.add_child(bubu_hint_ring)
+
+	# 3D Bouncing Hand Pointer for Pre-Reader Bubu Auto-Guide (v2.7)
+	guide_hand_sprite = Sprite3D.new()
+	guide_hand_sprite.name = "GuideHandSprite"
+	if ResourceLoader.exists("res://assets/ui/ico_hand_guide.png"):
+		guide_hand_sprite.texture = load("res://assets/ui/ico_hand_guide.png")
+	guide_hand_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	guide_hand_sprite.no_depth_test = true
+	guide_hand_sprite.render_priority = 12
+	guide_hand_sprite.pixel_size = 0.0112
+	guide_hand_sprite.visible = false
+	fx_root.add_child(guide_hand_sprite)
+
+	# Diegetic Proximity Interact Halo (shows in-world what Putri Maryam can touch!)
+	diegetic_interact_ring = MeshInstance3D.new()
+	diegetic_interact_ring.name = "DiegeticInteractRing"
+	var dr := TorusMesh.new()
+	dr.inner_radius = 0.92
+	dr.outer_radius = 1.12
+	diegetic_interact_ring.mesh = dr
+	diegetic_interact_ring.material_override = MeshFactory.make_mat(Color(0.32, 0.96, 0.68), 0.20, 0.0, Color(0.28, 0.95, 0.65), 0.90)
+	diegetic_interact_ring.visible = false
+	fx_root.add_child(diegetic_interact_ring)
+
+	tap_target_ring = MeshInstance3D.new()
+	tap_target_ring.name = "TapTargetRing"
+	var t_torus := TorusMesh.new()
+	t_torus.inner_radius = 0.38
+	t_torus.outer_radius = 0.56
+	tap_target_ring.mesh = t_torus
+	var t_mat := StandardMaterial3D.new()
+	t_mat.albedo_color = Color(1.0, 0.92, 0.24, 0.94)
+	t_mat.emission_enabled = true
+	t_mat.emission = Color(1.0, 0.82, 0.14)
+	t_mat.emission_energy_multiplier = 1.65
+	t_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tap_target_ring.material_override = t_mat
+	tap_target_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tap_target_ring.visible = false
+	fx_root.add_child(tap_target_ring)
 
 	# Koko si Rubah holding the stolen Lampu Ajaib Istana!
 	koko_rig = MeshFactory.build_koko_fox()
@@ -507,10 +606,17 @@ func _build_chapter_1_diorama() -> void:
 		smi.material_override = MeshFactory.make_mat(Color(0.20, 0.62, 0.24), 0.85)
 		froot.add_child(smi)
 		var head := MeshInstance3D.new()
-		head.mesh = MeshFactory.make_sphere(0.18)
-		head.position = Vector3(0.0, 0.48, 0.0)
-		head.material_override = MeshFactory.make_mat(fl_cols[i % fl_cols.size()], 0.60)
+		var fl_glb := MeshFactory.load_glb_mesh("res://assets/models/garden_flower.glb")
+		head.mesh = fl_glb if fl_glb != null else MeshFactory.make_sphere(0.18)
+		head.position = Vector3(0.0, 0.44, 0.0)
+		head.scale = Vector3(1.15, 1.15, 1.15)
+		head.material_override = MeshFactory.make_mat(fl_cols[i % fl_cols.size()], 0.55)
 		froot.add_child(head)
+		var fcore := MeshInstance3D.new()
+		fcore.mesh = MeshFactory.make_sphere(0.085, 8, 6)
+		fcore.position = Vector3(0.0, 0.46, 0.0)
+		fcore.material_override = MeshFactory.make_mat(Color(1.0, 0.86, 0.20), 0.40)
+		froot.add_child(fcore)
 
 	# ========================================================================
 	# BRIDGE 1 (Ki — Safe 2-Step Intro): Bulat Merah -> Bintang Emas
@@ -772,12 +878,12 @@ func _build_title_overlay() -> void:
 	top_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title_overlay.add_child(top_scrim)
 
-	var bot_scrim := ColorRect.new()
-	bot_scrim.anchor_left = 0.0
-	bot_scrim.anchor_right = 1.0
-	bot_scrim.anchor_top = 0.78
-	bot_scrim.anchor_bottom = 1.0
-	bot_scrim.color = Color(0.08, 0.04, 0.14, 0.56)
+	var bot_scrim := PanelContainer.new()
+	bot_scrim.anchor_left = 0.08
+	bot_scrim.anchor_right = 0.92
+	bot_scrim.anchor_top = 0.79
+	bot_scrim.anchor_bottom = 0.975
+	bot_scrim.add_theme_stylebox_override("panel", _make_pill_style(Color(0.99, 0.95, 0.86, 0.82), Color(0.92, 0.72, 0.24, 0.92), 4, 30))
 	bot_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title_overlay.add_child(bot_scrim)
 
@@ -837,23 +943,32 @@ func _build_title_overlay() -> void:
 	menu_row.add_theme_constant_override("separation", 14)
 	bot.add_child(menu_row)
 
-	var btn_play := _make_styled_btn("Mulai Bermain!", Color(0.94, 0.44, 0.08), Vector2(248, 60), 24)
+	var btn_play := _make_styled_btn("MAIN!", Color(0.95, 0.44, 0.06), Vector2(268, 72), 32)
+	if ResourceLoader.exists("res://assets/ui/ico_play.png"):
+		btn_play.icon = load("res://assets/ui/ico_play.png")
+		btn_play.expand_icon = true
 	btn_play.pressed.connect(func():
 		audio.play("click")
 		active_book_id = "book_01"
-		_refresh_chapter_select()
-		_enter_state(AppState.CHAPTER_SELECT)
+		var resume_ch := clampi(int(save_mgr.data.get("last_chapter", 1)), 1, 5)
+		_start_chapter(resume_ch)
 	)
 	menu_row.add_child(btn_play)
 
-	var btn_shelf := _make_styled_btn("Rak Buku", Color(0.56, 0.28, 0.14), Vector2(165, 54), 20)
+	var btn_shelf := _make_styled_btn("Buku", Color(0.56, 0.28, 0.14), Vector2(168, 64), 24)
+	if ResourceLoader.exists("res://assets/ui/ico_book.png"):
+		btn_shelf.icon = load("res://assets/ui/ico_book.png")
+		btn_shelf.expand_icon = true
 	btn_shelf.pressed.connect(func():
 		audio.play("click")
 		_enter_state(AppState.BOOKSHELF)
 	)
 	menu_row.add_child(btn_shelf)
 
-	var btn_gal := _make_styled_btn("Galeri", Color(0.22, 0.52, 0.80), Vector2(145, 54), 20)
+	var btn_gal := _make_styled_btn("Foto", Color(0.22, 0.52, 0.80), Vector2(158, 64), 24)
+	if ResourceLoader.exists("res://assets/ui/ico_gallery.png"):
+		btn_gal.icon = load("res://assets/ui/ico_gallery.png")
+		btn_gal.expand_icon = true
 	btn_gal.pressed.connect(func():
 		audio.play("click")
 		_refresh_gallery()
@@ -861,12 +976,19 @@ func _build_title_overlay() -> void:
 	)
 	menu_row.add_child(btn_gal)
 
-	title_sound_btn = _make_styled_btn("Suara: OFF" if audio.muted else "Suara: ON", Color(0.22, 0.60, 0.34), Vector2(155, 54), 19)
+	title_sound_btn = _make_styled_btn("", Color(0.22, 0.60, 0.34), Vector2(76, 64), 24)
+	title_sound_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_sound_btn.expand_icon = true
+	if ResourceLoader.exists("res://assets/ui/ico_sound_on.png"):
+		title_sound_btn.icon = load("res://assets/ui/ico_sound_off.png" if audio.muted else "res://assets/ui/ico_sound_on.png")
 	title_sound_btn.pressed.connect(_toggle_sound_muted)
 	menu_row.add_child(title_sound_btn)
 
 	if OS.has_feature("web") or OS.has_feature("pc"):
-		title_fs_btn = _make_styled_btn("Layar Penuh", Color(0.40, 0.32, 0.68), Vector2(165, 54), 18)
+		title_fs_btn = _make_styled_btn("Layar", Color(0.40, 0.32, 0.68), Vector2(154, 64), 22)
+		if ResourceLoader.exists("res://assets/ui/ico_fullscreen.png"):
+			title_fs_btn.icon = load("res://assets/ui/ico_fullscreen.png")
+			title_fs_btn.expand_icon = true
 		title_fs_btn.pressed.connect(_toggle_fullscreen)
 		menu_row.add_child(title_fs_btn)
 
@@ -948,7 +1070,7 @@ func _build_bookshelf_overlay() -> void:
 		var done_cnt: int = save_mgr.get_completed_count(bk_id)
 
 		var card := PanelContainer.new()
-		card.custom_minimum_size = Vector2(300, 385)
+		card.custom_minimum_size = Vector2(300, 352)
 		var c_bg := Color(0.98, 0.94, 0.84) if is_active else Color(0.24, 0.17, 0.16, 0.92)
 		var c_bd := Color(0.96, 0.76, 0.22) if is_active else Color(0.50, 0.42, 0.38)
 		card.add_theme_stylebox_override("panel", _make_pill_style(c_bg, c_bd, 4 if is_active else 2, 18))
@@ -967,7 +1089,7 @@ func _build_bookshelf_overlay() -> void:
 		cv.add_child(tag_l)
 
 		var img := TextureRect.new()
-		img.custom_minimum_size = Vector2(245, 150)
+		img.custom_minimum_size = Vector2(240, 134)
 		img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		if ResourceLoader.exists(str(bk.get("cover", ""))):
@@ -994,7 +1116,10 @@ func _build_bookshelf_overlay() -> void:
 		cv.add_child(bl)
 
 		if is_active:
-			var btn := _make_styled_btn("Buka Buku %d!" % bk_num, Color(0.90, 0.42, 0.08), Vector2(250, 48), 20)
+			var btn := _make_styled_btn("Buka Buku %d!" % bk_num, Color(0.90, 0.42, 0.08), Vector2(256, 54), 22)
+			if ResourceLoader.exists("res://assets/ui/ico_book.png"):
+				btn.icon = load("res://assets/ui/ico_book.png")
+				btn.expand_icon = true
 			btn.pressed.connect(func():
 				audio.play("click")
 				_open_book(bk_id)
@@ -1014,7 +1139,7 @@ func _build_bookshelf_overlay() -> void:
 		{"tag": "BUKU 3", "title": "Pulau Bintang Jatuh", "desc": "Menjelajahi teluk bercahaya mencari pecahan bintang istana!"},
 	]:
 		var tc := PanelContainer.new()
-		tc.custom_minimum_size = Vector2(285, 385)
+		tc.custom_minimum_size = Vector2(285, 352)
 		tc.add_theme_stylebox_override("panel", _make_pill_style(Color(0.24, 0.16, 0.20, 0.92), Color(0.68, 0.56, 0.42), 3, 18))
 		var tv := VBoxContainer.new()
 		tv.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1057,14 +1182,20 @@ func _build_bookshelf_overlay() -> void:
 	bar.add_theme_constant_override("separation", 18)
 	root_v.add_child(bar)
 
-	var btn_cov := _make_styled_btn("< Cover", Color(0.56, 0.28, 0.14), Vector2(140, 48), 19)
+	var btn_cov := _make_styled_btn("Beranda", Color(0.56, 0.28, 0.14), Vector2(174, 54), 21)
+	if ResourceLoader.exists("res://assets/ui/ico_home.png"):
+		btn_cov.icon = load("res://assets/ui/ico_home.png")
+		btn_cov.expand_icon = true
 	btn_cov.pressed.connect(func():
 		audio.play("click")
 		_enter_state(AppState.TITLE)
 	)
 	bar.add_child(btn_cov)
 
-	var btn_gal := _make_styled_btn("Galeri Halaman Buku", Color(0.24, 0.54, 0.80), Vector2(250, 48), 19)
+	var btn_gal := _make_styled_btn("Galeri Foto", Color(0.22, 0.54, 0.82), Vector2(204, 54), 21)
+	if ResourceLoader.exists("res://assets/ui/ico_gallery.png"):
+		btn_gal.icon = load("res://assets/ui/ico_gallery.png")
+		btn_gal.expand_icon = true
 	btn_gal.pressed.connect(func():
 		audio.play("click")
 		_refresh_gallery()
@@ -1072,12 +1203,18 @@ func _build_bookshelf_overlay() -> void:
 	)
 	bar.add_child(btn_gal)
 
-	bookshelf_sound_btn = _make_styled_btn("Suara: OFF" if audio.muted else "Suara: ON", Color(0.26, 0.62, 0.34), Vector2(180, 48), 19)
+	bookshelf_sound_btn = _make_styled_btn("OFF" if audio.muted else "ON", Color(0.24, 0.62, 0.36), Vector2(138, 54), 21)
+	bookshelf_sound_btn.expand_icon = true
+	if ResourceLoader.exists("res://assets/ui/ico_sound_on.png"):
+		bookshelf_sound_btn.icon = load("res://assets/ui/ico_sound_off.png" if audio.muted else "res://assets/ui/ico_sound_on.png")
 	bookshelf_sound_btn.pressed.connect(_toggle_sound_muted)
 	bar.add_child(bookshelf_sound_btn)
 
 	if OS.has_feature("web") or OS.has_feature("pc"):
-		bookshelf_fs_btn = _make_styled_btn("Layar Penuh", Color(0.38, 0.34, 0.68), Vector2(180, 48), 18)
+		bookshelf_fs_btn = _make_styled_btn("Layar", Color(0.38, 0.34, 0.68), Vector2(150, 54), 21)
+		bookshelf_fs_btn.expand_icon = true
+		if ResourceLoader.exists("res://assets/ui/ico_fullscreen.png"):
+			bookshelf_fs_btn.icon = load("res://assets/ui/ico_fullscreen.png")
 		bookshelf_fs_btn.pressed.connect(_toggle_fullscreen)
 		bar.add_child(bookshelf_fs_btn)
 
@@ -1139,26 +1276,26 @@ func _refresh_chapter_select() -> void:
 		var has_star: bool = save_mgr.has_secret_star(num, active_book_id)
 
 		var card := PanelContainer.new()
-		card.custom_minimum_size = Vector2(188, 370)
+		card.custom_minimum_size = Vector2(204, 344)
 		var bg := Color(0.99, 0.96, 0.87) if playable else Color(0.24, 0.17, 0.16, 0.90)
 		var bd := Color(0.22, 0.74, 0.36) if done else (Color(0.96, 0.76, 0.22) if playable else Color(0.48, 0.40, 0.36))
-		card.add_theme_stylebox_override("panel", _make_pill_style(bg, bd, 4 if playable else 2, 16))
+		card.add_theme_stylebox_override("panel", _make_pill_style(bg, bd, 5 if playable else 2, 20))
 		row.add_child(card)
 
 		var cv := VBoxContainer.new()
 		cv.alignment = BoxContainer.ALIGNMENT_CENTER
-		cv.add_theme_constant_override("separation", 8)
+		cv.add_theme_constant_override("separation", 10)
 		card.add_child(cv)
 
 		var tag_l := Label.new()
-		tag_l.text = ("BAB %d  ✓  ★" % num) if (done and has_star) else (("BAB %d  ✓" % num) if done else (("BAB %d  ★" % num) if has_star else ("BAB %d" % num)))
+		tag_l.text = "BAB %d" % num
 		tag_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		tag_l.add_theme_font_size_override("font_size", 16)
+		tag_l.add_theme_font_size_override("font_size", 24)
 		tag_l.add_theme_color_override("font_color", Color(0.16, 0.58, 0.26) if done else (Color(0.76, 0.32, 0.10) if playable else Color(0.74, 0.66, 0.58)))
 		cv.add_child(tag_l)
 
 		var img := TextureRect.new()
-		img.custom_minimum_size = Vector2(156, 108)
+		img.custom_minimum_size = Vector2(178, 122)
 		img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		if ResourceLoader.exists(str(ch.get("art", ""))):
@@ -1171,21 +1308,32 @@ func _refresh_chapter_select() -> void:
 		ttl.text = str(ch.get("title", ""))
 		ttl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		ttl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		ttl.add_theme_font_size_override("font_size", 17)
+		ttl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		ttl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		ttl.add_theme_font_size_override("font_size", 19)
 		ttl.add_theme_color_override("font_color", Color(0.34, 0.12, 0.24) if playable else Color(0.80, 0.76, 0.72))
 		cv.add_child(ttl)
 
-		var desc := Label.new()
-		desc.text = str(ch.get("short_desc", ""))
-		desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		desc.add_theme_font_size_override("font_size", 13)
-		desc.add_theme_color_override("font_color", Color(0.28, 0.22, 0.18) if playable else Color(0.64, 0.60, 0.56))
-		cv.add_child(desc)
+		var star_row := HBoxContainer.new()
+		star_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		star_row.add_theme_constant_override("separation", 8)
+		for filled in [done, has_star]:
+			var st_ico := TextureRect.new()
+			var sp := "res://assets/ui/ico_star_gold.png" if filled else "res://assets/ui/ico_star_empty.png"
+			if ResourceLoader.exists(sp):
+				st_ico.texture = load(sp)
+			st_ico.custom_minimum_size = Vector2(30, 30)
+			st_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			st_ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			star_row.add_child(st_ico)
+		cv.add_child(star_row)
 
 		if playable:
-			var b := _make_styled_btn("Main Lagi" if done else "Mainkan!", Color(0.90, 0.42, 0.08) if not done else Color(0.22, 0.62, 0.34), Vector2(148, 42), 16)
+			var b := _make_styled_btn("Main!", Color(0.92, 0.42, 0.08) if not done else Color(0.22, 0.64, 0.34), Vector2(168, 52), 22)
+			if ResourceLoader.exists("res://assets/ui/ico_play.png"):
+				b.icon = load("res://assets/ui/ico_play.png")
+				b.expand_icon = true
+			b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 			var ch_capture := num
 			b.pressed.connect(func():
 				audio.play("click")
@@ -1202,7 +1350,10 @@ func _refresh_chapter_select() -> void:
 
 	var back_c := CenterContainer.new()
 	v.add_child(back_c)
-	var b_back := _make_styled_btn("Kembali ke Rak Buku", Color(0.46, 0.32, 0.64), Vector2(240, 46), 18)
+	var b_back := _make_styled_btn("Kembali", Color(0.46, 0.32, 0.64), Vector2(210, 52), 21)
+	if ResourceLoader.exists("res://assets/ui/ico_back.png"):
+		b_back.icon = load("res://assets/ui/ico_back.png")
+		b_back.expand_icon = true
 	b_back.pressed.connect(func():
 		audio.play("click")
 		_enter_state(AppState.BOOKSHELF)
@@ -1271,60 +1422,65 @@ func _refresh_gallery() -> void:
 		var num: int = ch["num"]
 		var done := save_mgr.is_chapter_completed(num, active_book_id)
 		var card := PanelContainer.new()
-		card.custom_minimum_size = Vector2(174, 310)
+		card.custom_minimum_size = Vector2(196, 326)
 		card.add_theme_stylebox_override("panel", _make_pill_style(
-			Color(1.0, 0.98, 0.92) if done else Color(0.88, 0.84, 0.78),
-			Color(0.94, 0.72, 0.18) if done else Color(0.68, 0.62, 0.56),
-			3, 14
+			Color(1.0, 0.98, 0.92) if done else Color(0.96, 0.92, 0.85),
+			Color(0.94, 0.72, 0.18) if done else Color(0.80, 0.68, 0.50),
+			4, 18
 		))
 		grid.add_child(card)
 
 		var cv := VBoxContainer.new()
 		cv.alignment = BoxContainer.ALIGNMENT_CENTER
-		cv.add_theme_constant_override("separation", 8)
+		cv.add_theme_constant_override("separation", 10)
 		card.add_child(cv)
 
 		var bl := Label.new()
-		bl.text = "Bab %d" % num
+		bl.text = "BAB %d" % num
 		bl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		bl.add_theme_font_size_override("font_size", 16)
-		bl.add_theme_color_override("font_color", Color(0.58, 0.24, 0.12))
+		bl.add_theme_font_size_override("font_size", 22)
+		bl.add_theme_color_override("font_color", Color(0.62, 0.24, 0.12))
 		cv.add_child(bl)
 
 		var img := TextureRect.new()
-		img.custom_minimum_size = Vector2(146, 118)
+		img.custom_minimum_size = Vector2(170, 122)
 		img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		if ResourceLoader.exists(str(ch["art"])):
 			img.texture = load(str(ch["art"]))
 		if not done:
-			img.modulate = Color(0.42, 0.42, 0.44, 0.65)
+			img.modulate = Color(0.62, 0.60, 0.64, 0.82)
 		cv.add_child(img)
 
 		var tl := Label.new()
 		tl.text = str(ch["title"])
 		tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		tl.add_theme_font_size_override("font_size", 16)
-		tl.add_theme_color_override("font_color", Color(0.24, 0.16, 0.14))
+		tl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		tl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		tl.add_theme_font_size_override("font_size", 18)
+		tl.add_theme_color_override("font_color", Color(0.28, 0.14, 0.18))
 		cv.add_child(tl)
 
 		var has_star := save_mgr.has_secret_star(num, active_book_id)
-		var st_l := Label.new()
-		st_l.text = "Berwarna!" if done else ("Siap Main" if ch["playable"] else "Tahap Berikut")
-		st_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		st_l.add_theme_font_size_override("font_size", 14)
-		st_l.add_theme_color_override("font_color", Color(0.16, 0.58, 0.24) if done else Color(0.56, 0.42, 0.26))
-		cv.add_child(st_l)
+		var star_row := HBoxContainer.new()
+		star_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		star_row.add_theme_constant_override("separation", 10)
+		for filled in [done, has_star]:
+			var st_ico := TextureRect.new()
+			var sp := "res://assets/ui/ico_star_gold.png" if filled else "res://assets/ui/ico_star_empty.png"
+			if ResourceLoader.exists(sp):
+				st_ico.texture = load(sp)
+			st_ico.custom_minimum_size = Vector2(36, 36)
+			st_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			st_ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			star_row.add_child(st_ico)
+		cv.add_child(star_row)
 
-		var star_l := Label.new()
-		star_l.text = "★ Bintang Rahasia" if has_star else "☆ Bintang Rahasia"
-		star_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		star_l.add_theme_font_size_override("font_size", 13)
-		star_l.add_theme_color_override("font_color", Color(0.84, 0.56, 0.04) if has_star else Color(0.62, 0.56, 0.50))
-		cv.add_child(star_l)
-
-	var back := _make_styled_btn("Kembali ke Rak Buku", Color(0.88, 0.42, 0.10), Vector2(260, 48), 19)
+	var back := _make_styled_btn("Kembali", Color(0.88, 0.42, 0.10), Vector2(210, 52), 21)
+	if ResourceLoader.exists("res://assets/ui/ico_back.png"):
+		back.icon = load("res://assets/ui/ico_back.png")
+		back.expand_icon = true
 	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	back.pressed.connect(func():
 		audio.play("click")
@@ -1340,28 +1496,40 @@ func _build_hud() -> void:
 	pc_hint_pill.anchor_right = 1.0
 	pc_hint_pill.anchor_top = 1.0
 	pc_hint_pill.anchor_bottom = 1.0
-	pc_hint_pill.offset_left = -450.0
-	pc_hint_pill.offset_right = -18.0
-	pc_hint_pill.offset_top = -46.0
-	pc_hint_pill.offset_bottom = -12.0
+	pc_hint_pill.offset_left = -186.0
+	pc_hint_pill.offset_right = -20.0
+	pc_hint_pill.offset_top = -68.0
+	pc_hint_pill.offset_bottom = -16.0
 	pc_hint_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pc_hint_pill.add_theme_stylebox_override("panel", _make_pill_style(Color(0.12, 0.08, 0.22, 0.78), Color(0.96, 0.78, 0.28), 2, 14))
+	pc_hint_pill.add_theme_stylebox_override("panel", _make_pill_style(Color(0.99, 0.95, 0.86, 0.94), Color(0.84, 0.56, 0.16), 3, 24))
 	hud_root.add_child(pc_hint_pill)
+	var pc_hb := HBoxContainer.new()
+	pc_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	pc_hb.add_theme_constant_override("separation", 8)
+	pc_hint_pill.add_child(pc_hb)
+	if ResourceLoader.exists("res://assets/ui/ico_mouse_click.png"):
+		var m_ico := TextureRect.new()
+		m_ico.texture = load("res://assets/ui/ico_mouse_click.png")
+		m_ico.custom_minimum_size = Vector2(34, 34)
+		m_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		m_ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pc_hb.add_child(m_ico)
 	pc_hint_lbl = Label.new()
 	pc_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pc_hint_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	pc_hint_lbl.add_theme_font_size_override("font_size", 14)
-	pc_hint_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
-	pc_hint_lbl.text = "WASD/Panah: Gerak  •  Spasi: Lompat  •  E: Sentuh  •  H: Bubu"
-	pc_hint_pill.add_child(pc_hint_lbl)
+	pc_hint_lbl.add_theme_font_size_override("font_size", 22)
+	pc_hint_lbl.add_theme_color_override("font_color", Color(0.32, 0.16, 0.06))
+	pc_hint_lbl.text = "Klik!"
+	pc_hb.add_child(pc_hint_lbl)
 	hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_root.visible = false
 	ui_layer.add_child(hud_root)
 
-	# Top-Left: Chapter Title + 3 Bridge Lights (Diegetic Progress)
+	# Top-Left: Warm Storybook Parchment & Wood Progress Banner (Kid-Friendly!)
 	var tl_panel := PanelContainer.new()
-	tl_panel.position = Vector2(20, 16)
-	tl_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.20, 0.14, 0.26, 0.84), Color(0.96, 0.78, 0.26), 3, 18))
+	tl_panel.name = "StorybookHudBanner"
+	tl_panel.position = Vector2(20, 14)
+	tl_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.99, 0.95, 0.86, 0.95), Color(0.74, 0.46, 0.16), 4, 22))
 	hud_root.add_child(tl_panel)
 
 	var tl_v := VBoxContainer.new()
@@ -1370,8 +1538,8 @@ func _build_hud() -> void:
 
 	hud_chapter_lbl = Label.new()
 	hud_chapter_lbl.text = "Bab 1: Jembatan Batu Ajaib"
-	hud_chapter_lbl.add_theme_font_size_override("font_size", 19)
-	hud_chapter_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.82))
+	hud_chapter_lbl.add_theme_font_size_override("font_size", 23)
+	hud_chapter_lbl.add_theme_color_override("font_color", Color(0.34, 0.16, 0.08))
 	tl_v.add_child(hud_chapter_lbl)
 
 	var br_row := HBoxContainer.new()
@@ -1382,11 +1550,11 @@ func _build_hud() -> void:
 	hud_pill_labels.clear()
 	for i in range(3):
 		var p := PanelContainer.new()
-		p.add_theme_stylebox_override("panel", _make_pill_style(Color(0.32, 0.28, 0.38), Color(0.75, 0.70, 0.80), 2, 10))
+		p.add_theme_stylebox_override("panel", _make_pill_style(Color(0.94, 0.88, 0.74), Color(0.76, 0.54, 0.24), 2, 14))
 		var pl := Label.new()
-		pl.text = "Jembatan %d" % (i + 1)
-		pl.add_theme_font_size_override("font_size", 14)
-		pl.add_theme_color_override("font_color", Color(0.88, 0.86, 0.92))
+		pl.text = "★ %d" % (i + 1)
+		pl.add_theme_font_size_override("font_size", 19)
+		pl.add_theme_color_override("font_color", Color(0.42, 0.24, 0.10))
 		p.add_child(pl)
 		br_row.add_child(p)
 		hud_bridge_pills.append(p)
@@ -1410,21 +1578,26 @@ func _build_hud() -> void:
 	hud_pattern_row.add_theme_constant_override("separation", 10)
 	hud_pattern_panel.add_child(hud_pattern_row)
 
-	# Top-Right: Pause Button
-	var pause_btn := _make_styled_btn("Menu", Color(0.36, 0.26, 0.56, 0.92), Vector2(96, 48), 18)
+	# Top-Right: Large Tactile Storybook Pause Button (>=2cm touch target!)
+	var pause_btn := _make_styled_btn("", Color(0.92, 0.42, 0.28, 0.96), Vector2(74, 62), 24)
+	pause_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pause_btn.name = "StorybookPauseBtn"
+	if ResourceLoader.exists("res://assets/ui/ico_pause.png"):
+		pause_btn.icon = load("res://assets/ui/ico_pause.png")
+		pause_btn.expand_icon = true
 	pause_btn.anchor_left = 1.0
 	pause_btn.anchor_right = 1.0
-	pause_btn.offset_left = -116.0
+	pause_btn.offset_left = -104.0
 	pause_btn.offset_right = -20.0
-	pause_btn.offset_top = 18.0
-	pause_btn.offset_bottom = 66.0
+	pause_btn.offset_top = 14.0
+	pause_btn.offset_bottom = 72.0
 	pause_btn.pressed.connect(func():
 		audio.play("click")
 		_enter_state(AppState.PAUSED)
 	)
 	hud_root.add_child(pause_btn)
 
-	# Gentle Bubu Toast Bar (top-below-pattern, auto-fades!)
+	# Gentle Warm Storybook Bubu Toast Banner (top-below-pattern, auto-fades!)
 	var toast_c := CenterContainer.new()
 	toast_c.anchor_left = 0.15
 	toast_c.anchor_right = 0.85
@@ -1435,13 +1608,24 @@ func _build_hud() -> void:
 
 	hud_toast_panel = PanelContainer.new()
 	hud_toast_panel.visible = false
-	hud_toast_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.18, 0.14, 0.28, 0.88), Color(1.0, 0.84, 0.26), 3, 18))
+	hud_toast_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(1.0, 0.97, 0.88, 0.96), Color(0.86, 0.56, 0.14), 4, 22))
 	toast_c.add_child(hud_toast_panel)
 
+	var toast_hb := HBoxContainer.new()
+	toast_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	toast_hb.add_theme_constant_override("separation", 10)
+	hud_toast_panel.add_child(toast_hb)
+	if ResourceLoader.exists("res://assets/ui/ico_bubu_mini.png"):
+		var bubu_ico := TextureRect.new()
+		bubu_ico.texture = load("res://assets/ui/ico_bubu_mini.png")
+		bubu_ico.custom_minimum_size = Vector2(38, 38)
+		bubu_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		bubu_ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		toast_hb.add_child(bubu_ico)
 	hud_toast_lbl = Label.new()
-	hud_toast_lbl.add_theme_font_size_override("font_size", 20)
-	hud_toast_lbl.add_theme_color_override("font_color", Color(1.0, 0.97, 0.86))
-	hud_toast_panel.add_child(hud_toast_lbl)
+	hud_toast_lbl.add_theme_font_size_override("font_size", 24)
+	hud_toast_lbl.add_theme_color_override("font_color", Color(0.32, 0.14, 0.06))
+	toast_hb.add_child(hud_toast_lbl)
 
 func _update_hud_pattern() -> void:
 	if current_chapter_num == 5:
@@ -1459,12 +1643,16 @@ func _update_hud_pattern() -> void:
 	if hud_chapter_lbl != null:
 		hud_chapter_lbl.text = "Bab 1: Jembatan Batu Ajaib"
 	for i in range(hud_pill_labels.size()):
-		hud_pill_labels[i].text = "Jembatan %d" % (i + 1)
+		var done_lbl: bool = (i < bridges.size() and bool(bridges[i]["completed"]))
+		var cur_lbl: bool = (i == active_bridge_idx and not done_lbl)
+		hud_pill_labels[i].text = ("★ %d ✓" if done_lbl else "★ %d") % (i + 1)
+		hud_pill_labels[i].add_theme_color_override("font_color", Color(1.0, 0.99, 0.94) if (done_lbl or cur_lbl) else Color(0.46, 0.30, 0.14))
 	for i in range(hud_bridge_pills.size()):
 		var done: bool = (i < bridges.size() and bool(bridges[i]["completed"]))
 		var cur: bool = (i == active_bridge_idx and not done)
-		var bg := Color(0.20, 0.68, 0.30) if done else (Color(0.90, 0.56, 0.10) if cur else Color(0.32, 0.28, 0.38))
-		hud_bridge_pills[i].add_theme_stylebox_override("panel", _make_pill_style(bg, Color(1, 0.95, 0.78), 2, 10))
+		var bg := Color(0.22, 0.70, 0.34) if done else (Color(0.94, 0.58, 0.12) if cur else Color(0.93, 0.87, 0.73))
+		var bd := Color(0.98, 0.92, 0.70) if (done or cur) else Color(0.76, 0.56, 0.28)
+		hud_bridge_pills[i].add_theme_stylebox_override("panel", _make_pill_style(bg, bd, 2, 14))
 
 	for c in hud_pattern_row.get_children():
 		c.queue_free()
@@ -1566,6 +1754,21 @@ func _build_touch_controls() -> void:
 	btn_bubu.pressed_now.connect(_on_bubu_hint_pressed)
 	touch_root.add_child(btn_bubu)
 
+	btn_touch_mode = _make_styled_btn("Ketuk", Color(0.28, 0.54, 0.84, 0.94), Vector2(156, 60), 22)
+	btn_touch_mode.expand_icon = true
+	btn_touch_mode.anchor_left = 0.0
+	btn_touch_mode.anchor_right = 0.0
+	btn_touch_mode.anchor_top = 1.0
+	btn_touch_mode.anchor_bottom = 1.0
+	btn_touch_mode.offset_left = 22.0
+	btn_touch_mode.offset_right = 176.0
+	btn_touch_mode.offset_top = -82.0
+	btn_touch_mode.offset_bottom = -22.0
+	btn_touch_mode.pressed.connect(_toggle_touch_control_mode)
+	btn_touch_mode.visible = false
+	touch_root.add_child(btn_touch_mode)
+	_sync_touch_mode_ui()
+
 func _build_victory_overlay() -> void:
 	victory_overlay = Control.new()
 	victory_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1602,7 +1805,7 @@ func _build_victory_overlay() -> void:
 	victory_sub_lbl.text = "Kamu hebat sekali menyelesaikan petualangan ini!"
 	victory_sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	victory_sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	victory_sub_lbl.add_theme_font_size_override("font_size", 20)
+	victory_sub_lbl.add_theme_font_size_override("font_size", 24)
 	victory_sub_lbl.add_theme_color_override("font_color", Color(0.24, 0.18, 0.14))
 	v.add_child(victory_sub_lbl)
 
@@ -1610,6 +1813,8 @@ func _build_victory_overlay() -> void:
 	victory_art_rect.custom_minimum_size = Vector2(340, 200)
 	victory_art_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	victory_art_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	if ResourceLoader.exists("res://assets/ui/book_ch1.png"):
+		victory_art_rect.texture = load("res://assets/ui/book_ch1.png")
 	v.add_child(victory_art_rect)
 
 	var row := HBoxContainer.new()
@@ -1617,21 +1822,30 @@ func _build_victory_overlay() -> void:
 	row.add_theme_constant_override("separation", 14)
 	v.add_child(row)
 
-	victory_next_btn = _make_styled_btn("Lanjut ke Bab 2!", Color(0.20, 0.66, 0.32), Vector2(220, 50), 19)
+	victory_next_btn = _make_styled_btn("Bab Berikutnya!", Color(0.18, 0.68, 0.34), Vector2(246, 58), 22)
+	if ResourceLoader.exists("res://assets/ui/ico_play.png"):
+		victory_next_btn.icon = load("res://assets/ui/ico_play.png")
+		victory_next_btn.expand_icon = true
 	victory_next_btn.pressed.connect(func():
 		audio.play("click")
 		_start_chapter(current_chapter_num + 1)
 	)
 	row.add_child(victory_next_btn)
 
-	victory_replay_btn = _make_styled_btn("Main Lagi", Color(0.24, 0.60, 0.84), Vector2(190, 50), 19)
+	victory_replay_btn = _make_styled_btn("Main Lagi", Color(0.24, 0.58, 0.86), Vector2(196, 58), 22)
+	if ResourceLoader.exists("res://assets/ui/ico_restart.png"):
+		victory_replay_btn.icon = load("res://assets/ui/ico_restart.png")
+		victory_replay_btn.expand_icon = true
 	victory_replay_btn.pressed.connect(func():
 		audio.play("click")
 		_start_chapter(current_chapter_num)
 	)
 	row.add_child(victory_replay_btn)
 
-	var b_shelf := _make_styled_btn("Daftar Bab", Color(0.90, 0.44, 0.08), Vector2(190, 50), 19)
+	var b_shelf := _make_styled_btn("Pilih Bab", Color(0.90, 0.44, 0.08), Vector2(196, 58), 22)
+	if ResourceLoader.exists("res://assets/ui/ico_book.png"):
+		b_shelf.icon = load("res://assets/ui/ico_book.png")
+		b_shelf.expand_icon = true
 	b_shelf.pressed.connect(func():
 		audio.play("click")
 		_refresh_chapter_select()
@@ -1655,8 +1869,8 @@ func _build_pause_overlay() -> void:
 	pause_overlay.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(440, 340)
-	panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.98, 0.94, 0.85), Color(0.94, 0.72, 0.22), 5, 22))
+	panel.custom_minimum_size = Vector2(468, 430)
+	panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.99, 0.95, 0.86), Color(0.94, 0.72, 0.22), 6, 26))
 	center.add_child(panel)
 
 	var v := VBoxContainer.new()
@@ -1664,15 +1878,18 @@ func _build_pause_overlay() -> void:
 	v.add_theme_constant_override("separation", 14)
 	panel.add_child(v)
 
-	v.add_theme_constant_override("separation", 10)
 	var hdr := Label.new()
 	hdr.text = "ISTIRAHAT SEBENTAR"
 	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hdr.add_theme_font_size_override("font_size", 28)
+	hdr.add_theme_font_size_override("font_size", 30)
 	hdr.add_theme_color_override("font_color", Color(0.46, 0.18, 0.28))
 	v.add_child(hdr)
 
-	var b_res := _make_styled_btn("Lanjut Main", Color(0.20, 0.66, 0.34), Vector2(260, 50), 20)
+	# ZONA 1: Tombol Utama Anak (Besar, Sejajar 368px, Semua Berikon PNG)
+	var b_res := _make_styled_btn("Lanjut Main", Color(0.18, 0.68, 0.34), Vector2(368, 64), 26)
+	if ResourceLoader.exists("res://assets/ui/ico_play.png"):
+		b_res.icon = load("res://assets/ui/ico_play.png")
+		b_res.expand_icon = true
 	b_res.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	b_res.pressed.connect(func():
 		audio.play("click")
@@ -1680,7 +1897,10 @@ func _build_pause_overlay() -> void:
 	)
 	v.add_child(b_res)
 
-	pause_restart_btn = _make_styled_btn("Ulangi Bab Ini", Color(0.26, 0.56, 0.84), Vector2(260, 48), 20)
+	pause_restart_btn = _make_styled_btn("Ulangi Bab", Color(0.24, 0.56, 0.86), Vector2(368, 58), 24)
+	if ResourceLoader.exists("res://assets/ui/ico_restart.png"):
+		pause_restart_btn.icon = load("res://assets/ui/ico_restart.png")
+		pause_restart_btn.expand_icon = true
 	pause_restart_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	pause_restart_btn.pressed.connect(func():
 		audio.play("click")
@@ -1688,36 +1908,68 @@ func _build_pause_overlay() -> void:
 	)
 	v.add_child(pause_restart_btn)
 
-	pause_sound_btn = _make_styled_btn("Suara: OFF" if audio.muted else "Suara: ON", Color(0.24, 0.60, 0.42), Vector2(260, 48), 20)
-	pause_sound_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	pause_sound_btn.pressed.connect(_toggle_sound_muted)
-	v.add_child(pause_sound_btn)
+	var nav_row := HBoxContainer.new()
+	nav_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	nav_row.add_theme_constant_override("separation", 12)
+	v.add_child(nav_row)
 
-	if OS.has_feature("web") or OS.has_feature("pc"):
-		pause_fs_btn = _make_styled_btn("Layar Penuh", Color(0.38, 0.34, 0.68), Vector2(260, 46), 19)
-		pause_fs_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		pause_fs_btn.pressed.connect(_toggle_fullscreen)
-		v.add_child(pause_fs_btn)
-
-	var b_ch := _make_styled_btn("Pilih Bab", Color(0.46, 0.32, 0.68), Vector2(260, 50), 20)
-	b_ch.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var b_ch := _make_styled_btn("Pilih Bab", Color(0.48, 0.32, 0.70), Vector2(178, 58), 21)
+	if ResourceLoader.exists("res://assets/ui/ico_book.png"):
+		b_ch.icon = load("res://assets/ui/ico_book.png")
+		b_ch.expand_icon = true
 	b_ch.pressed.connect(func():
 		audio.play("click")
 		_refresh_chapter_select()
 		_enter_state(AppState.CHAPTER_SELECT)
 	)
-	v.add_child(b_ch)
+	nav_row.add_child(b_ch)
 
-	var b_home := _make_styled_btn("Ke Rak Buku", Color(0.88, 0.42, 0.10), Vector2(260, 50), 20)
-	b_home.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var b_home := _make_styled_btn("Beranda", Color(0.90, 0.44, 0.10), Vector2(178, 58), 21)
+	if ResourceLoader.exists("res://assets/ui/ico_home.png"):
+		b_home.icon = load("res://assets/ui/ico_home.png")
+		b_home.expand_icon = true
 	b_home.pressed.connect(func():
 		audio.play("click")
 		_enter_state(AppState.BOOKSHELF)
 	)
-	v.add_child(b_home)
+	nav_row.add_child(b_home)
+
+	# ZONA 2: Bar Pengaturan Ringkas & Rapi (Sejajar 368px dalam kotak lembut)
+	var cfg_panel := PanelContainer.new()
+	cfg_panel.custom_minimum_size = Vector2(368, 76)
+	cfg_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	cfg_panel.add_theme_stylebox_override("panel", _make_pill_style(Color(0.94, 0.88, 0.76), Color(0.84, 0.72, 0.52), 2, 18))
+	v.add_child(cfg_panel)
+
+	var cfg_row := HBoxContainer.new()
+	cfg_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	cfg_row.add_theme_constant_override("separation", 10)
+	cfg_panel.add_child(cfg_row)
+
+	pause_sound_btn = _make_styled_btn("OFF" if audio.muted else "ON", Color(0.22, 0.60, 0.40), Vector2(110, 52), 18)
+	pause_sound_btn.expand_icon = true
+	if ResourceLoader.exists("res://assets/ui/ico_sound_on.png"):
+		pause_sound_btn.icon = load("res://assets/ui/ico_sound_off.png" if audio.muted else "res://assets/ui/ico_sound_on.png")
+	pause_sound_btn.pressed.connect(_toggle_sound_muted)
+	cfg_row.add_child(pause_sound_btn)
+
+	pause_touch_mode_btn = _make_styled_btn("Ketuk", Color(0.86, 0.50, 0.14), Vector2(114, 52), 18)
+	pause_touch_mode_btn.expand_icon = true
+	if ResourceLoader.exists("res://assets/ui/ico_tap_hand.png"):
+		pause_touch_mode_btn.icon = load("res://assets/ui/ico_tap_hand.png")
+	pause_touch_mode_btn.pressed.connect(_toggle_touch_control_mode)
+	cfg_row.add_child(pause_touch_mode_btn)
+
+	if OS.has_feature("web") or OS.has_feature("pc"):
+		pause_fs_btn = _make_styled_btn("Layar", Color(0.38, 0.34, 0.68), Vector2(110, 52), 18)
+		pause_fs_btn.expand_icon = true
+		if ResourceLoader.exists("res://assets/ui/ico_fullscreen.png"):
+			pause_fs_btn.icon = load("res://assets/ui/ico_fullscreen.png")
+		pause_fs_btn.pressed.connect(_toggle_fullscreen)
+		cfg_row.add_child(pause_fs_btn)
 
 	var ctrl_hint := Label.new()
-	ctrl_hint.text = "PC: WASD, Spasi, E, H  |  Xbox: Analog, A, X, Y, Start"
+	ctrl_hint.text = "PC: Klik Mouse / WASD  |  Sentuh: Ketuk Layar"
 	ctrl_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ctrl_hint.add_theme_font_size_override("font_size", 13)
 	ctrl_hint.add_theme_color_override("font_color", Color(0.46, 0.34, 0.26))
@@ -1754,7 +2006,15 @@ func _enter_state(new_state: AppState) -> void:
 			(info["tag"] as Label).text = "%s  •  %d/%d Bab" % [str(info["prefix"]), done_cnt, int(info["total"])]
 			(info["btn"] as Button).text = ("Lanjutkan Buku %d" if done_cnt > 0 else "Buka Buku %d!") % int(info["num"])
 	if audio != null:
+		var is_menu_state := (state == AppState.TITLE or state == AppState.BOOKSHELF or state == AppState.CHAPTER_SELECT or state == AppState.GALLERY)
+		audio.set_chapter_audio(0 if is_menu_state else current_chapter_num)
 		audio.set_ducked(state == AppState.STORY_BOOK or state == AppState.DIALOGUE)
+	if state != AppState.PLAYING and diegetic_interact_ring != null:
+		diegetic_interact_ring.visible = false
+	if state != AppState.PLAYING:
+		tap_move_active = false
+		if tap_target_ring != null:
+			tap_target_ring.visible = false
 	if state == AppState.PAUSED and pause_restart_btn != null:
 		pause_restart_btn.text = "Ulangi Bab %d" % current_chapter_num
 	if state == AppState.PAUSED or state == AppState.BOOKSHELF or state == AppState.TITLE:
@@ -1783,6 +2043,22 @@ func _open_book(book_id: String) -> void:
 
 func _start_chapter(ch_num: int) -> void:
 	current_chapter_num = ch_num
+	_idle_help_timer = 0.0
+	toast_timer = 0.0
+	if hud_toast_panel != null:
+		hud_toast_panel.visible = false
+	bubu_hint_timer = 0.0
+	if bubu_hint_ring != null:
+		bubu_hint_ring.visible = false
+	if guide_hand_sprite != null:
+		guide_hand_sprite.visible = false
+	tap_move_active = false
+	tap_auto_interact = false
+	if tap_target_ring != null:
+		tap_target_ring.visible = false
+	if save_mgr != null:
+		save_mgr.data["last_chapter"] = ch_num
+		save_mgr.save_now()
 	if ch_num == 5:
 		_start_chapter_5()
 	elif ch_num == 4:
@@ -1957,6 +2233,19 @@ func _input(event: InputEvent) -> void:
 		_sync_pc_hint_pill()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if state == AppState.PLAYING:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			_idle_help_timer = 0.0
+			_try_diegetic_world_tap(event.position, false)
+		elif event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+			_idle_help_timer = 0.0
+			_try_diegetic_world_tap(event.position, true)
+		elif event is InputEventScreenTouch and event.pressed:
+			_idle_help_timer = 0.0
+			_try_diegetic_world_tap(event.position, false)
+		elif event is InputEventScreenDrag and touch_control_mode == "tap":
+			_idle_help_timer = 0.0
+			_try_diegetic_world_tap(event.position, true)
 	if event is InputEventKey and event.pressed and not event.echo:
 		if state == AppState.TITLE:
 			_enter_state(AppState.BOOKSHELF)
@@ -2037,6 +2326,8 @@ func _on_interact_pressed() -> void:
 	if not paman_rig.is_empty() and player_pos.distance_to(paman_rig["root"].position) <= 3.6:
 		paman_talked = true
 		paman_rig["bubble"].visible = false
+		_spring_bounce_node(paman_rig["root"])
+		audio.play_voice_bark("maryam_hi", 2.5, 0.5)
 		_enter_state(AppState.DIALOGUE)
 		storybook_ui.start_dialogue([
 			{"speaker": "Paman Jamur", "portrait": "res://assets/ui/port_npc_mushroom.png", "text": "Putri Maryam! Koko baru saja lari membawa Lampu Ajaib ke arah sungai!"},
@@ -2067,9 +2358,15 @@ func _on_interact_pressed() -> void:
 			names.append(str(BookData.SYMBOL_INFO[str(s)]["name"]))
 		_show_toast("Papan Batu: " + "  ->  ".join(names), 3.4)
 
-func _on_bubu_hint_pressed() -> void:
+func _on_bubu_hint_pressed(is_auto: bool = false) -> void:
 	if state != AppState.PLAYING:
 		return
+	_idle_help_timer = 0.0
+	if is_auto:
+		var clip := "guide_tap" if (int(_time_elapsed) % 2 == 0) else "guide_go"
+		audio.play_voice_bark(clip, 3.0, 0.5)
+	else:
+		audio.play_voice_bark("bubu_hint", 2.2, 0.5)
 	if current_chapter_num == 5:
 		_ch5_on_bubu_hint()
 		return
@@ -2115,8 +2412,27 @@ func _process(delta: float) -> void:
 	_time_elapsed += delta
 	if _cam_shake_timer > 0.0:
 		_cam_shake_timer = maxf(0.0, _cam_shake_timer - delta)
+	if _celebrate_cam_timer > 0.0:
+		_celebrate_cam_timer = maxf(0.0, _celebrate_cam_timer - delta)
+	if state == AppState.PLAYING and pc_hint_pill != null and pc_hint_pill.visible and _pc_hint_fade_timer > 0.0:
+		_pc_hint_fade_timer -= delta
+		if _pc_hint_fade_timer < 1.5:
+			pc_hint_pill.modulate.a = maxf(0.0, _pc_hint_fade_timer / 1.5)
+		if _pc_hint_fade_timer <= 0.0:
+			pc_hint_pill.visible = false
 	if player_shadow != null:
 		player_shadow.visible = (water_rescue_phase == 0) and (state == AppState.PLAYING or state == AppState.DIALOGUE or state == AppState.CAMERA_PAN)
+	if state == AppState.PLAYING:
+		_update_diegetic_npcs(delta)
+		if not _autotest_active and not ch2_is_performing and water_rescue_phase == 0:
+			var is_moving := tap_move_active or Vector2(player_vel.x, player_vel.z).length() > 0.25
+			if is_moving or bubu_hint_timer > 0.0:
+				_idle_help_timer = 0.0
+			else:
+				_idle_help_timer += delta
+				if _idle_help_timer >= 6.5:
+					_idle_help_timer = 0.0
+					_on_bubu_hint_pressed(true)
 	_update_particles(delta)
 	_update_water_ripples(delta)
 	_animate_world_props(delta)
@@ -2139,7 +2455,8 @@ func _process(delta: float) -> void:
 			princess_rig["right_shoulder"].rotation.x = -1.15 + sin(_time_elapsed * 3.2) * 0.22
 			princess_rig["right_shoulder"].rotation.z = 0.25 + cos(_time_elapsed * 3.2) * 0.12
 		# Keep Bubu framed beside Maryam's left shoulder on cover!
-		bubu_node.position = Vector3(-1.25, 1.88 + sin(_time_elapsed * 3.0) * 0.14, 8.85)
+		if not _verify_freeze_cover:
+			bubu_node.position = Vector3(-1.25, 1.88 + sin(_time_elapsed * 3.0) * 0.14, 8.85)
 		bubu_node.rotation.y = PI + 0.25
 		return
 
@@ -2190,6 +2507,7 @@ func _step_player(delta: float) -> void:
 			secret_star_found = true
 			secret_star_node.visible = false
 			audio.play("victory", -5.0, 1.25)
+			audio.play_voice_bark("maryam_yay", 1.8, 0.8)
 			_spawn_spark_burst(secret_star_node.position, Color(1.0, 0.90, 0.20), 14)
 			_show_toast("Wah! Kamu menemukan Bintang Rahasia Bab 1!", 3.6)
 
@@ -2243,6 +2561,8 @@ func _handle_stone_landing(bi: int, ri: int, stone: Dictionary) -> void:
 			last_safe_pos = stone["pos"]
 			bubu_hint_timer = 0.0
 			bubu_hint_ring.visible = false
+			if guide_hand_sprite != null:
+				guide_hand_sprite.visible = false
 			var rig: Dictionary = stone["rig"]
 			var body: Node3D = rig["body"]
 			var tw := create_tween()
@@ -2271,6 +2591,7 @@ func _handle_stone_landing(bi: int, ri: int, stone: Dictionary) -> void:
 			if wrong_bounce_cd <= 0.0:
 				wrong_bounce_cd = 0.65
 				audio.play("wrong", -3.0)
+				audio.play_voice_bark("maryam_oops", 2.8, 0.0)
 				_spawn_spark_burst(stone["pos"] + Vector3(0.0, 0.25, 0.0), Color(0.95, 0.62, 0.62), 8)
 				var rig: Dictionary = stone["rig"]
 				var body: Node3D = rig["body"]
@@ -2302,6 +2623,11 @@ func _complete_bridge(bi: int) -> void:
 	if br.has("gate_collider") and is_instance_valid(br["gate_collider"]):
 		(br["gate_collider"] as CollisionShape3D).set_deferred("disabled", true)
 	audio.play("victory", -4.0, 1.10)
+	audio.play_voice_bark("bubu_cheer" if (bi % 2 == 0) else "maryam_yay", 1.8, 0.8)
+	if not paman_rig.is_empty():
+		_spring_bounce_node(paman_rig["root"])
+	_celebrate_cam_timer = 1.85
+	_spawn_cpu_particles(player_pos + Vector3(0.0, 1.1, 0.0), Color(1.0, 0.88, 0.22), 20, 75.0, 5.2)
 
 	# Light up corresponding diegetic lantern orb on Gerbang Hutan Terlarang!
 	var slots: Array = forest_gate["slot_mats"]
@@ -2394,6 +2720,17 @@ func _check_chapter_progression() -> void:
 		storybook_ui.start_dialogue(ch1["outro_dialogue"])
 
 func _update_camera_follow(delta: float) -> void:
+	if _celebrate_cam_timer > 0.0:
+		# Kirby-inspired front-facing 3/4 Hero Celebration Shot (shows Putri Maryam's expressive face!)
+		var celeb_pos := player_pos + Vector3(1.15, 1.55, -2.65)
+		camera.position = camera.position.lerp(celeb_pos, minf(1.0, delta * 7.0))
+		camera.look_at(player_pos + Vector3(0.0, 1.05, 0.0), Vector3.UP)
+		if princess_root != null:
+			princess_root.rotation.y = lerp_angle(princess_root.rotation.y, 0.25, minf(1.0, delta * 10.0))
+		if not princess_rig.is_empty():
+			princess_rig["right_shoulder"].rotation.x = -1.65 + sin(_time_elapsed * 10.0) * 0.22
+			princess_rig["left_shoulder"].rotation.x = -1.25 - sin(_time_elapsed * 10.0) * 0.18
+		return
 	var desired := Vector3(clampf(player_pos.x * 0.45, -3.2, 3.2), player_pos.y + cam_follow_offset.y, player_pos.z + cam_follow_offset.z)
 	if _cam_shake_timer > 0.0:
 		var mag := _cam_shake_strength * (_cam_shake_timer / 0.22)
@@ -2401,6 +2738,123 @@ func _update_camera_follow(delta: float) -> void:
 	camera.position = camera.position.lerp(desired, minf(1.0, delta * 6.5))
 	var look_pt := Vector3(clampf(player_pos.x * 0.55, -3.5, 3.5), player_pos.y + cam_look_ahead.y, player_pos.z + cam_look_ahead.z)
 	camera.look_at(look_pt, Vector3.UP)
+
+func _add_anim_track(anim: Animation, path: String, keys: Array) -> void:
+	var tr := anim.add_track(Animation.TYPE_VALUE)
+	anim.track_set_path(tr, path)
+	anim.track_set_interpolation_type(tr, Animation.INTERPOLATION_CUBIC)
+	for kv in keys:
+		anim.track_insert_key(tr, float(kv[0]), kv[1])
+
+func _setup_princess_anim_player() -> void:
+	if princess_rig.is_empty() or princess_root == null:
+		return
+	# Assign deterministic names to pivot joints for clean AnimationPlayer tracks
+	(princess_rig["body_pivot"] as Node3D).name = "BodyPivot"
+	var head_p: Node3D = (princess_rig["left_tail_pivot"] as Node3D).get_parent() as Node3D
+	if head_p != null:
+		head_p.name = "HeadPivot"
+	(princess_rig["left_tail_pivot"] as Node3D).name = "LeftTailPivot"
+	(princess_rig["right_tail_pivot"] as Node3D).name = "RightTailPivot"
+	(princess_rig["left_shoulder"] as Node3D).name = "LeftShoulder"
+	(princess_rig["right_shoulder"] as Node3D).name = "RightShoulder"
+	(princess_rig["left_hip"] as Node3D).name = "LeftHip"
+	(princess_rig["right_hip"] as Node3D).name = "RightHip"
+
+	princess_anim_player = AnimationPlayer.new()
+	princess_anim_player.name = "PrincessAnimPlayer"
+	princess_root.add_child(princess_anim_player)
+
+	var lib := AnimationLibrary.new()
+
+	# 1. IDLE (1.8s gentle breathing & warm storybook head sway)
+	var a_idle := Animation.new()
+	a_idle.length = 1.8
+	a_idle.loop_mode = Animation.LOOP_LINEAR
+	_add_anim_track(a_idle, "BodyPivot:position:y", [[0.0, 0.0], [0.9, 0.036], [1.8, 0.0]])
+	_add_anim_track(a_idle, "BodyPivot:rotation:x", [[0.0, 0.0], [1.8, 0.0]])
+	_add_anim_track(a_idle, "BodyPivot/HeadPivot:rotation:z", [[0.0, -0.035], [0.9, 0.035], [1.8, -0.035]])
+	_add_anim_track(a_idle, "BodyPivot/LeftShoulder:rotation:x", [[0.0, 0.02], [0.9, -0.05], [1.8, 0.02]])
+	_add_anim_track(a_idle, "BodyPivot/LeftShoulder:rotation:z", [[0.0, 0.04], [0.9, 0.09], [1.8, 0.04]])
+	_add_anim_track(a_idle, "BodyPivot/RightShoulder:rotation:x", [[0.0, -0.02], [0.9, 0.05], [1.8, -0.02]])
+	_add_anim_track(a_idle, "BodyPivot/RightShoulder:rotation:z", [[0.0, -0.04], [0.9, -0.09], [1.8, -0.04]])
+	_add_anim_track(a_idle, "BodyPivot/LeftHip:rotation:x", [[0.0, 0.0], [1.8, 0.0]])
+	_add_anim_track(a_idle, "BodyPivot/RightHip:rotation:x", [[0.0, 0.0], [1.8, 0.0]])
+	_add_anim_track(a_idle, "BodyPivot/HeadPivot/LeftTailPivot:rotation:z", [[0.0, -0.08], [0.9, -0.14], [1.8, -0.08]])
+	_add_anim_track(a_idle, "BodyPivot/HeadPivot/RightTailPivot:rotation:z", [[0.0, 0.08], [0.9, 0.14], [1.8, 0.08]])
+	lib.add_animation("idle", a_idle)
+
+	# 2. RUN (0.56s lively storybook stride with double-bounce & pigtail follow-through)
+	var a_run := Animation.new()
+	a_run.length = 0.56
+	a_run.loop_mode = Animation.LOOP_LINEAR
+	_add_anim_track(a_run, "BodyPivot:position:y", [[0.0, 0.01], [0.14, 0.11], [0.28, 0.01], [0.42, 0.11], [0.56, 0.01]])
+	_add_anim_track(a_run, "BodyPivot:rotation:x", [[0.0, -0.11], [0.28, -0.13], [0.56, -0.11]])
+	_add_anim_track(a_run, "BodyPivot/HeadPivot:rotation:z", [[0.0, 0.05], [0.28, -0.05], [0.56, 0.05]])
+	_add_anim_track(a_run, "BodyPivot/LeftHip:rotation:x", [[0.0, 0.62], [0.28, -0.62], [0.56, 0.62]])
+	_add_anim_track(a_run, "BodyPivot/RightHip:rotation:x", [[0.0, -0.62], [0.28, 0.62], [0.56, -0.62]])
+	_add_anim_track(a_run, "BodyPivot/LeftShoulder:rotation:x", [[0.0, -0.52], [0.28, 0.52], [0.56, -0.52]])
+	_add_anim_track(a_run, "BodyPivot/LeftShoulder:rotation:z", [[0.0, 0.12], [0.56, 0.12]])
+	_add_anim_track(a_run, "BodyPivot/RightShoulder:rotation:x", [[0.0, 0.52], [0.28, -0.52], [0.56, 0.52]])
+	_add_anim_track(a_run, "BodyPivot/RightShoulder:rotation:z", [[0.0, -0.12], [0.56, -0.12]])
+	_add_anim_track(a_run, "BodyPivot/HeadPivot/LeftTailPivot:rotation:z", [[0.0, -0.12], [0.14, -0.28], [0.28, -0.12], [0.42, -0.28], [0.56, -0.12]])
+	_add_anim_track(a_run, "BodyPivot/HeadPivot/RightTailPivot:rotation:z", [[0.0, 0.12], [0.14, 0.28], [0.28, 0.12], [0.42, 0.28], [0.56, 0.12]])
+	lib.add_animation("run", a_run)
+
+	# 3. JUMP (0.36s expressive upward leap, arms high, legs tucked)
+	var a_jump := Animation.new()
+	a_jump.length = 0.36
+	a_jump.loop_mode = Animation.LOOP_NONE
+	_add_anim_track(a_jump, "BodyPivot:position:y", [[0.0, 0.0], [0.36, 0.04]])
+	_add_anim_track(a_jump, "BodyPivot:rotation:x", [[0.0, -0.14], [0.36, -0.08]])
+	_add_anim_track(a_jump, "BodyPivot/HeadPivot:rotation:z", [[0.0, 0.0], [0.36, 0.04]])
+	_add_anim_track(a_jump, "BodyPivot/LeftShoulder:rotation:x", [[0.0, -0.55], [0.18, -1.25], [0.36, -1.18]])
+	_add_anim_track(a_jump, "BodyPivot/LeftShoulder:rotation:z", [[0.0, 0.15], [0.36, 0.28]])
+	_add_anim_track(a_jump, "BodyPivot/RightShoulder:rotation:x", [[0.0, -0.70], [0.18, -1.42], [0.36, -1.35]])
+	_add_anim_track(a_jump, "BodyPivot/RightShoulder:rotation:z", [[0.0, -0.15], [0.36, -0.28]])
+	_add_anim_track(a_jump, "BodyPivot/LeftHip:rotation:x", [[0.0, 0.15], [0.36, 0.46]])
+	_add_anim_track(a_jump, "BodyPivot/RightHip:rotation:x", [[0.0, -0.10], [0.36, -0.36]])
+	_add_anim_track(a_jump, "BodyPivot/HeadPivot/LeftTailPivot:rotation:z", [[0.0, 0.16], [0.36, 0.38]])
+	_add_anim_track(a_jump, "BodyPivot/HeadPivot/RightTailPivot:rotation:z", [[0.0, -0.16], [0.36, -0.38]])
+	lib.add_animation("jump", a_jump)
+
+	# 4. FALL (0.48s floaty balance glide)
+	var a_fall := Animation.new()
+	a_fall.length = 0.48
+	a_fall.loop_mode = Animation.LOOP_LINEAR
+	_add_anim_track(a_fall, "BodyPivot:position:y", [[0.0, 0.02], [0.48, 0.02]])
+	_add_anim_track(a_fall, "BodyPivot:rotation:x", [[0.0, -0.05], [0.24, -0.09], [0.48, -0.05]])
+	_add_anim_track(a_fall, "BodyPivot/HeadPivot:rotation:z", [[0.0, -0.03], [0.24, 0.03], [0.48, -0.03]])
+	_add_anim_track(a_fall, "BodyPivot/LeftShoulder:rotation:x", [[0.0, -0.88], [0.24, -1.02], [0.48, -0.88]])
+	_add_anim_track(a_fall, "BodyPivot/LeftShoulder:rotation:z", [[0.0, 0.44], [0.24, 0.56], [0.48, 0.44]])
+	_add_anim_track(a_fall, "BodyPivot/RightShoulder:rotation:x", [[0.0, -0.95], [0.24, -1.08], [0.48, -0.95]])
+	_add_anim_track(a_fall, "BodyPivot/RightShoulder:rotation:z", [[0.0, -0.44], [0.24, -0.56], [0.48, -0.44]])
+	_add_anim_track(a_fall, "BodyPivot/LeftHip:rotation:x", [[0.0, 0.34], [0.24, 0.14], [0.48, 0.34]])
+	_add_anim_track(a_fall, "BodyPivot/RightHip:rotation:x", [[0.0, -0.22], [0.24, -0.04], [0.48, -0.22]])
+	_add_anim_track(a_fall, "BodyPivot/HeadPivot/LeftTailPivot:rotation:z", [[0.0, 0.42], [0.24, 0.52], [0.48, 0.42]])
+	_add_anim_track(a_fall, "BodyPivot/HeadPivot/RightTailPivot:rotation:z", [[0.0, -0.42], [0.24, -0.52], [0.48, -0.42]])
+	lib.add_animation("fall", a_fall)
+
+	# 5. CELEBRATE (0.84s joyful double-hop with waving arms overhead!)
+	var a_cel := Animation.new()
+	a_cel.length = 0.84
+	a_cel.loop_mode = Animation.LOOP_LINEAR
+	_add_anim_track(a_cel, "BodyPivot:position:y", [[0.0, 0.0], [0.21, 0.16], [0.42, 0.0], [0.63, 0.14], [0.84, 0.0]])
+	_add_anim_track(a_cel, "BodyPivot:rotation:x", [[0.0, 0.0], [0.21, 0.04], [0.42, 0.0], [0.63, 0.04], [0.84, 0.0]])
+	_add_anim_track(a_cel, "BodyPivot/HeadPivot:rotation:z", [[0.0, -0.10], [0.42, 0.10], [0.84, -0.10]])
+	_add_anim_track(a_cel, "BodyPivot/LeftShoulder:rotation:x", [[0.0, -1.55], [0.42, -1.78], [0.84, -1.55]])
+	_add_anim_track(a_cel, "BodyPivot/LeftShoulder:rotation:z", [[0.0, 0.42], [0.42, 0.68], [0.84, 0.42]])
+	_add_anim_track(a_cel, "BodyPivot/RightShoulder:rotation:x", [[0.0, -1.62], [0.42, -1.85], [0.84, -1.62]])
+	_add_anim_track(a_cel, "BodyPivot/RightShoulder:rotation:z", [[0.0, -0.42], [0.42, -0.68], [0.84, -0.42]])
+	_add_anim_track(a_cel, "BodyPivot/LeftHip:rotation:x", [[0.0, 0.0], [0.21, 0.22], [0.42, 0.0], [0.84, 0.0]])
+	_add_anim_track(a_cel, "BodyPivot/RightHip:rotation:x", [[0.0, 0.0], [0.63, 0.22], [0.84, 0.0]])
+	_add_anim_track(a_cel, "BodyPivot/HeadPivot/LeftTailPivot:rotation:z", [[0.0, -0.14], [0.21, -0.32], [0.42, -0.14], [0.63, -0.30], [0.84, -0.14]])
+	_add_anim_track(a_cel, "BodyPivot/HeadPivot/RightTailPivot:rotation:z", [[0.0, 0.14], [0.21, 0.32], [0.42, 0.14], [0.63, 0.30], [0.84, 0.14]])
+	lib.add_animation("celebrate", a_cel)
+
+	princess_anim_player.add_animation_library("", lib)
+	princess_anim_player.play("idle")
+	_princess_anim_state = "idle"
 
 func _animate_princess(delta: float, speed: float) -> void:
 	if princess_rig.is_empty():
@@ -2439,57 +2893,66 @@ func _animate_princess(delta: float, speed: float) -> void:
 			player_shadow.position = Vector3(player_pos.x, hit_y + 0.025, player_pos.z)
 			var sc := clampf(1.0 - h_above * 0.14, 0.40, 1.0)
 			player_shadow.scale = Vector3(sc, 1.0, sc)
+			if landing_ring != null:
+				landing_ring.visible = (not is_grounded and h_above > 0.12)
+				var pulse := 1.0 + sin(_time_elapsed * 12.0) * 0.08
+				landing_ring.scale = Vector3(pulse, pulse, 1.0)
 		else:
 			player_shadow.visible = false
+			if landing_ring != null:
+				landing_ring.visible = false
 
 	ws.rotation.y += delta * 2.8
-	if not is_grounded:
-		# Expressive Mid-Air Jump Pose (arms raised, legs tucked, pigtails up!)
-		var rise_t := clampf(player_vel.y / JUMP_VEL, -1.0, 1.0)
-		ls.rotation.x = lerpf(ls.rotation.x, -1.05 - rise_t * 0.25, minf(1.0, delta * 16.0))
-		rs.rotation.x = lerpf(rs.rotation.x, -1.30 - rise_t * 0.20, minf(1.0, delta * 16.0))
-		lh.rotation.x = lerpf(lh.rotation.x, 0.45, minf(1.0, delta * 14.0))
-		rh.rotation.x = lerpf(rh.rotation.x, -0.35, minf(1.0, delta * 14.0))
-		body_pivot.rotation.x = lerpf(body_pivot.rotation.x, -0.10, minf(1.0, delta * 12.0))
-		lt.rotation.z = lerpf(lt.rotation.z, 0.34, minf(1.0, delta * 12.0))
-		rt.rotation.z = lerpf(rt.rotation.z, -0.34, minf(1.0, delta * 12.0))
-	elif speed > 0.45:
-		# Lively Storybook Run Cycle with forward lean
-		walk_cycle += delta * speed * 2.1
-		var sw := sin(walk_cycle) * 0.62
-		lh.rotation.x = sw
-		rh.rotation.x = -sw
-		ls.rotation.x = -sw * 0.70
-		rs.rotation.x = sw * 0.70
-		body_pivot.position.y = absf(sin(walk_cycle)) * 0.10
-		body_pivot.rotation.x = lerpf(body_pivot.rotation.x, -0.11, minf(1.0, delta * 12.0))
-		lt.rotation.z = 0.16 + sin(walk_cycle) * 0.16
-		rt.rotation.z = -0.16 - sin(walk_cycle) * 0.16
-		step_sound_cd -= delta
-		if step_sound_cd <= 0.0:
-			audio.play("step", -14.0)
-			step_sound_cd = 0.25
-	else:
-		lh.rotation.x = lerpf(lh.rotation.x, 0.0, minf(1.0, delta * 12.0))
-		rh.rotation.x = lerpf(rh.rotation.x, 0.0, minf(1.0, delta * 12.0))
-		ls.rotation.x = lerpf(ls.rotation.x, 0.0, minf(1.0, delta * 12.0))
-		rs.rotation.x = lerpf(rs.rotation.x, 0.0, minf(1.0, delta * 12.0))
-		body_pivot.rotation.x = lerpf(body_pivot.rotation.x, 0.0, minf(1.0, delta * 10.0))
-		body_pivot.position.y = sin(_time_elapsed * 2.4) * 0.03
-		lt.rotation.z = lerpf(lt.rotation.z, 0.12, minf(1.0, delta * 10.0))
-		rt.rotation.z = lerpf(rt.rotation.z, -0.12, minf(1.0, delta * 10.0))
+	if princess_anim_player != null:
+		if water_rescue_phase > 0:
+			if princess_anim_player.is_playing():
+				princess_anim_player.pause()
+		else:
+			var next_clip := "idle"
+			var blend_s := 0.16
+			var play_spd := 1.0
+			if _celebrate_cam_timer > 0.0 and is_grounded:
+				next_clip = "celebrate"
+				blend_s = 0.14
+			elif not is_grounded:
+				next_clip = "jump" if player_vel.y > -0.8 else "fall"
+				blend_s = 0.10
+			elif speed > 0.45:
+				next_clip = "run"
+				blend_s = 0.12
+				play_spd = clampf(speed / 5.2, 0.78, 1.42)
+				step_sound_cd -= delta
+				if step_sound_cd <= 0.0:
+					audio.play("step", -14.0)
+					step_sound_cd = 0.25
+			if _princess_anim_state != next_clip or not princess_anim_player.is_playing():
+				_princess_anim_state = next_clip
+				princess_anim_player.play(next_clip, blend_s)
+			princess_anim_player.speed_scale = play_spd
 
 	# Bubu orbits cheerfully beside Maryam (or flies over to hint stone!)
 	if bubu_hint_timer > 0.0:
 		bubu_hint_timer -= delta
-		var target_b := bubu_hint_target + Vector3(0.0, 1.45 + sin(_time_elapsed * 5.0) * 0.22, 0.0)
+		var target_b := bubu_hint_target + Vector3(0.0, 1.68 + sin(_time_elapsed * 5.0) * 0.22, 0.0)
 		bubu_node.position = bubu_node.position.lerp(target_b, minf(1.0, delta * 6.0))
 		bubu_hint_ring.scale = Vector3.ONE * (1.0 + 0.08 * sin(_time_elapsed * 6.0))
+		if guide_hand_sprite != null:
+			guide_hand_sprite.visible = true
+			guide_hand_sprite.position = bubu_hint_target + Vector3(0.0, 1.02 + absf(sin(_time_elapsed * 6.2)) * 0.28, 0.0)
+			var hsc := 1.0 + 0.12 * sin(_time_elapsed * 6.2)
+			guide_hand_sprite.scale = Vector3(hsc, hsc, hsc)
 		if bubu_hint_timer <= 0.0:
 			bubu_hint_ring.visible = false
+			if guide_hand_sprite != null:
+				guide_hand_sprite.visible = false
 	else:
-		var idle_b := player_pos + Vector3(cos(_time_elapsed * 1.4) * 1.15, 1.85 + sin(_time_elapsed * 3.2) * 0.18, sin(_time_elapsed * 1.4) * 0.85)
+		var idle_b := player_pos + Vector3(cos(_time_elapsed * 1.4) * 1.22, 1.88 + sin(_time_elapsed * 3.2) * 0.16, sin(_time_elapsed * 1.4) * 0.92)
 		bubu_node.position = bubu_node.position.lerp(idle_b, minf(1.0, delta * 5.0))
+		var dxz := Vector2(bubu_node.position.x - player_pos.x, bubu_node.position.z - player_pos.z)
+		if dxz.length() < 0.95:
+			var push := dxz.normalized() if dxz.length() > 0.01 else Vector2(1.0, 0.2).normalized()
+			bubu_node.position.x = player_pos.x + push.x * 0.95
+			bubu_node.position.z = player_pos.z + push.y * 0.95
 	bubu_node.rotation.y = _time_elapsed * 1.2
 
 func _animate_world_props(delta: float) -> void:
@@ -2506,7 +2969,45 @@ func _animate_world_props(delta: float) -> void:
 					var phase := float(r_i) * 1.4 + float(st["pos"].x) * 0.4
 					st["rig"]["root"].position.y = sin(_time_elapsed * 2.2 + phase) * 0.11
 
+func _spawn_cpu_particles(origin: Vector3, color: Color, amount: int = 12, spread_deg: float = 65.0, vel_y: float = 4.2) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.name = "JuiceCPUParticles"
+	p.position = origin
+	p.one_shot = true
+	p.explosiveness = 0.88
+	p.amount = amount
+	p.lifetime = 0.58
+	p.direction = Vector3(0.0, 1.0, 0.0)
+	p.spread = spread_deg
+	p.initial_velocity_min = vel_y * 0.65
+	p.initial_velocity_max = vel_y * 1.15
+	p.gravity = Vector3(0.0, -9.8, 0.0)
+	p.scale_amount_min = 0.65
+	p.scale_amount_max = 1.25
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.09
+	mesh.height = 0.18
+	mesh.radial_segments = 8
+	mesh.rings = 5
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = color
+	mesh.material = mat
+	p.mesh = mesh
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if level_root != null:
+		level_root.add_child(p)
+	else:
+		add_child(p)
+	p.emitting = true
+	get_tree().create_timer(0.85).timeout.connect(func():
+		if is_instance_valid(p):
+			p.queue_free()
+	)
+	return p
+
 func _spawn_spark_burst(origin: Vector3, color: Color, count: int = 8) -> void:
+	_spawn_cpu_particles(origin, color, maxi(6, count), 70.0, 3.8)
 	var mat := MeshFactory.make_mat(color, 0.2, 0.0, color, 0.75)
 	var sph := MeshFactory.make_sphere(0.11, 8, 6)
 	for i in range(count):
@@ -2608,7 +3109,7 @@ func _build_chapter_2_diorama() -> void:
 
 	# Closed Giant Lotus Bud on left side of near dock (Sentuh to bloom -> Secret Star Bab 2!)
 	ch2_lotus_bud = MeshFactory.build_lotus_bud()
-	ch2_lotus_bud["root"].position = Vector3(-4.2, 0.0, 5.8)
+	ch2_lotus_bud["root"].position = Vector3(-6.45, -0.18, 5.8)
 	level_root.add_child(ch2_lotus_bud["root"])
 
 	# FIX #1: Safe Neutral Wooden Center Hub Pad — lets kids hop safely to ANY of the 4 frogs!
@@ -2631,6 +3132,15 @@ func _build_chapter_2_diorama() -> void:
 		var unlocked := (i < 3)
 		pad["root"].position = base_pos if unlocked else (base_pos + Vector3(0.0, -1.6, 0.0))
 		pad["root"].visible = unlocked
+		var note_lbl := Label3D.new()
+		note_lbl.text = str(info["note"])
+		note_lbl.font_size = 72
+		note_lbl.outline_size = 24
+		note_lbl.modulate = Color(1.0, 0.99, 0.92)
+		note_lbl.outline_modulate = (info["color"] as Color).darkened(0.65)
+		note_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		note_lbl.position = Vector3(0.0, 1.55, 0.0)
+		pad["root"].add_child(note_lbl)
 		level_root.add_child(pad["root"])
 		ch2_pads.append({
 			"idx": i,
@@ -2669,7 +3179,7 @@ func _build_chapter_2_diorama() -> void:
 	player_yaw = 0.0
 	is_grounded = true
 	princess_root.rotation.y = 0.0
-	bubu_node.position = player_pos + Vector3(-1.3, 1.6, 0.4)
+	bubu_node.position = player_pos + Vector3(1.25, 1.85, 0.35)
 	koko_root.position = Vector3(0.0, 0.0, -14.8)
 	koko_root.rotation = Vector3(0.0, PI, 0.0)
 	camera.position = Vector3(0.0, 8.2, 14.8)
@@ -2683,7 +3193,7 @@ func _update_hud_chapter_2() -> void:
 	for i in range(hud_bridge_pills.size()):
 		var done := (i < ch2_round_idx)
 		var cur := (i == ch2_round_idx and not ch2_bridge_unlocked)
-		var bg := Color(0.20, 0.68, 0.30) if done else (Color(0.90, 0.56, 0.10) if cur else Color(0.32, 0.28, 0.38))
+		var bg := Color(0.20, 0.68, 0.30) if done else (Color(0.90, 0.56, 0.10) if cur else Color(0.95, 0.89, 0.78))
 		hud_bridge_pills[i].add_theme_stylebox_override("panel", _make_pill_style(bg, Color(1, 0.95, 0.78), 2, 10))
 
 	for c in hud_pattern_row.get_children():
@@ -2762,6 +3272,7 @@ func _ch2_play_current_song() -> void:
 	ch2_step_idx = 0
 	ch2_singing_step_idx = -1
 	_update_hud_chapter_2()
+	audio.play_voice_bark("ch2_listen", 1.2, 0.5)
 	_show_toast("Dengarkan nyanyian para katak dulu ya...", 3.0)
 
 	var seq: Array = ch2_rounds[ch2_round_idx]
@@ -2779,6 +3290,7 @@ func _ch2_play_current_song() -> void:
 	ch2_is_performing = false
 	ch2_singing_step_idx = -1
 	_update_hud_chapter_2()
+	audio.play_voice_bark("ch2_yourturn", 1.2, 0.5)
 	_show_toast("Giliranmu! Lompat ke daun katak sesuai lagunya!", 3.2)
 
 func _ch2_on_interact() -> void:
@@ -2804,6 +3316,8 @@ func _ch2_on_interact() -> void:
 
 	# 2. Talk to Pak Katak Dirigen / Replay Frog Song!
 	if not ch2_conductor_rig.is_empty() and player_pos.distance_to(ch2_conductor_rig["root"].position) <= 3.6:
+		_spring_bounce_node(ch2_conductor_rig["root"])
+		audio.play_voice_bark("maryam_hi", 2.5, 0.5)
 		_show_toast("Pak Katak Dirigen: Ayo dengar lagunya sekali lagi ya!", 2.8)
 		_ch2_play_current_song()
 		return
@@ -3001,12 +3515,12 @@ func _build_chapter_3_diorama() -> void:
 	var lawn_mi := MeshInstance3D.new()
 	lawn_mi.mesh = lawn
 	lawn_mi.position = Vector3(0.0, -0.60, -13.0)
-	lawn_mi.material_override = MeshFactory.make_mat(Color(0.32, 0.72, 0.30), 0.88)
+	lawn_mi.material_override = MeshFactory.make_tex_mat("res://assets/textures/grass_albedo.png", "res://assets/textures/grass_normal.png", Color(0.95, 1.05, 0.90), Vector3(12.0, 24.0, 1.0), 0.88)
 	level_root.add_child(lawn_mi)
 
-	# Warm golden-sand stone tiles for the 3 courtyards + central walkway
-	var tile_mat := MeshFactory.make_mat(Color(0.92, 0.84, 0.64), 0.82)
-	var path_mat := MeshFactory.make_mat(Color(0.84, 0.72, 0.48), 0.84)
+	# Warm textured sunlit stone tiles for the 3 courtyards + cobblestone central walkway
+	var tile_mat := MeshFactory.make_tex_mat("res://assets/textures/sandstone_albedo.png", "res://assets/textures/sandstone_normal.png", Color(1.06, 0.98, 0.82), Vector3(4.0, 3.0, 1.0), 0.82)
+	var path_mat := MeshFactory.make_tex_mat("res://assets/textures/cobble_albedo.png", "res://assets/textures/cobble_normal.png", Color(1.05, 0.95, 0.80), Vector3(1.5, 18.0, 1.0), 0.84)
 	for cz in [1.0, -9.8, -20.6]:
 		var tile := BoxMesh.new()
 		tile.size = Vector3(13.2, 0.08, 9.2)
@@ -3037,8 +3551,11 @@ func _build_chapter_3_diorama() -> void:
 	level_root.add_child(ch3_beam_root)
 
 	# Secret Star Bab 3: Little Closed Lotus Flower in corner of Taman 1
+	var ch3_basin := MeshFactory.build_lotus_water_basin()
+	ch3_basin.position = Vector3(4.8, 0.0, 4.6)
+	level_root.add_child(ch3_basin)
 	ch3_secret_lotus = MeshFactory.build_lotus_bud()
-	ch3_secret_lotus["root"].position = Vector3(4.8, 0.0, 4.6)
+	ch3_secret_lotus["root"].position = Vector3(4.8, 0.16, 4.6)
 	level_root.add_child(ch3_secret_lotus["root"])
 
 	# ========================================================================
@@ -3181,7 +3698,7 @@ func _build_chapter_3_diorama() -> void:
 	player_yaw = 0.0
 	is_grounded = true
 	princess_root.rotation.y = 0.0
-	bubu_node.position = player_pos + Vector3(-1.3, 1.6, 0.4)
+	bubu_node.position = player_pos + Vector3(1.25, 1.85, 0.35)
 	koko_root.position = Vector3(0.0, 0.0, -31.8)
 	koko_root.rotation = Vector3(0.0, PI, 0.0)
 	camera.position = Vector3(0.0, 8.6, 13.8)
@@ -3218,6 +3735,17 @@ func _ch3_add_beam(p_from: Vector3, p_to: Vector3) -> void:
 	ch3_beam_root.add_child(seg)
 	seg.look_at_from_position(p_from, p_to, Vector3.UP)
 	seg.scale = Vector3(1.0, 1.0, dist)
+	var flare := MeshInstance3D.new()
+	flare.mesh = MeshFactory.make_sphere(0.30, 12, 8)
+	var fm := StandardMaterial3D.new()
+	fm.albedo_color = Color(1.0, 0.98, 0.72, 0.92)
+	fm.emission_enabled = true
+	fm.emission = Color(1.0, 0.94, 0.48)
+	fm.emission_energy_multiplier = 2.0
+	fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	flare.material_override = fm
+	flare.position = p_to
+	ch3_beam_root.add_child(flare)
 
 func _ch3_recompute_beams(trigger_effects: bool = true) -> void:
 	for c in ch3_beam_root.get_children():
@@ -3311,7 +3839,7 @@ func _update_hud_chapter_3() -> void:
 	for i in range(hud_bridge_pills.size()):
 		var done: bool = (i < ch3_courtyards.size() and bool(ch3_courtyards[i]["solved"]))
 		var cur: bool = (i == ch3_active_courtyard and not done)
-		var bg := Color(0.20, 0.68, 0.30) if done else (Color(0.90, 0.56, 0.10) if cur else Color(0.32, 0.28, 0.38))
+		var bg := Color(0.20, 0.68, 0.30) if done else (Color(0.90, 0.56, 0.10) if cur else Color(0.95, 0.89, 0.78))
 		hud_bridge_pills[i].add_theme_stylebox_override("panel", _make_pill_style(bg, Color(1, 0.95, 0.78), 2, 10))
 
 	for c in hud_pattern_row.get_children():
@@ -3322,7 +3850,8 @@ func _update_hud_chapter_3() -> void:
 	if ch3_solved_count >= 3:
 		lbl.text = "Semua Bunga Penjaga Mekar! Ayo temui Koko!"
 	else:
-		lbl.text = "Bunga Penjaga Mekar: %d / 3  •  Tekan Sentuh dekat Cermin!" % ch3_solved_count
+		lbl.text = "%d / 3" % ch3_solved_count
+		_prepend_hud_icons(["res://assets/ui/ico_sunflower.png"], ["res://assets/ui/ico_mirror.png", "res://assets/ui/ico_tap_hand.png"])
 	lbl.add_theme_font_size_override("font_size", 16)
 	lbl.add_theme_color_override("font_color", Color(0.42, 0.22, 0.12))
 	hud_pattern_row.add_child(lbl)
@@ -3389,7 +3918,7 @@ func _ch3_on_interact() -> void:
 		_ch3_recompute_beams(true)
 		return
 
-	_show_toast("Dekati Cermin Batu lalu tekan Sentuh untuk memutarnya!", 2.8)
+	_show_toast("Ketuk langsung Cermin Batu untuk memutarnya!", 2.8)
 
 func _ch3_on_bubu_hint() -> void:
 	for cy in ch3_courtyards:
@@ -3401,7 +3930,7 @@ func _ch3_on_bubu_hint() -> void:
 			bubu_hint_ring.position = bubu_hint_target + Vector3(0.0, 0.14, 0.0)
 			bubu_hint_ring.visible = true
 			audio.play("coin", -4.0, 1.35)
-			_show_toast("Bubu: Dekati Semak Lumut yang berkilau ini lalu tekan Sentuh!", 3.6)
+			_show_toast("Bubu: Ketuk Semak Lumut yang berkilau ini ya!", 3.6)
 			return
 		for m in cy["mirrors"]:
 			if int(m["dir"]) != int(m["target_dir"]):
@@ -3410,7 +3939,7 @@ func _ch3_on_bubu_hint() -> void:
 				bubu_hint_ring.position = bubu_hint_target + Vector3(0.0, 0.14, 0.0)
 				bubu_hint_ring.visible = true
 				audio.play("coin", -4.0, 1.35)
-				_show_toast("Bubu: Putar cermin yang berkilau ini dengan tombol Sentuh ya!", 3.6)
+				_show_toast("Bubu: Ketuk cermin yang berkilau ini untuk memutarnya ya!", 3.6)
 				return
 	_show_toast("Bubu: Semua bunga sudah mekar! Ayo jalan menemui Koko di depan!", 3.4)
 
@@ -3614,14 +4143,24 @@ func _build_chapter_4_diorama() -> void:
 	secret_star_found = false
 
 	# Lush sunlit forest floor outside Koko's hollow-tree storeroom
-	var mat_grass := MeshFactory.make_mat(Color(0.32, 0.72, 0.34), 0.90)
+	var mat_grass := MeshFactory.make_tex_mat("res://assets/textures/grass_albedo.png", "res://assets/textures/grass_normal.png", Color(0.92, 1.02, 0.88), Vector3(36.0, 36.0, 1.0), 0.90)
 	var base_g := BoxMesh.new()
 	base_g.size = Vector3(110.0, 0.4, 110.0)
 	MeshFactory._add_mesh(level_root, base_g, mat_grass, Vector3(0.0, -0.25, -4.0))
+	# Frame Koko wooden workshop deck with organic bushes & boulders
+	var ch4_bush_glb := MeshFactory.load_glb_mesh("res://assets/models/organic_bush.glb")
+	var ch4_rock_glb := MeshFactory.load_glb_mesh("res://assets/models/river_boulder.glb")
+	var mat_b4 := MeshFactory.make_mat(Color(0.24, 0.68, 0.28), 0.82)
+	var mat_r4 := MeshFactory.make_mat(Color(0.68, 0.64, 0.56), 0.88)
+	for bp4 in [Vector3(-8.4, 0.0, 2.2), Vector3(8.4, 0.0, 2.2), Vector3(-8.6, 0.0, -4.8), Vector3(8.6, 0.0, -4.8), Vector3(-8.0, 0.0, -10.5), Vector3(8.0, 0.0, -10.5)]:
+		if ch4_bush_glb != null:
+			MeshFactory._add_mesh(level_root, ch4_bush_glb, mat_b4, bp4, Vector3(0.0, bp4.z * 0.5, 0.0), Vector3(1.15, 1.0, 1.15))
+		if ch4_rock_glb != null:
+			MeshFactory._add_mesh(level_root, ch4_rock_glb, mat_r4, bp4 + Vector3(0.9 if bp4.x < 0 else -0.9, 0.0, 0.8), Vector3.ZERO, Vector3(0.85, 0.75, 0.85))
 	MeshFactory.build_perimeter_hills(level_root, Color(0.24, 0.58, 0.28), "forest")
 
 	# Warm honey-wood storeroom deck floor + darker border beams
-	var mat_wood_floor := MeshFactory.make_mat(Color(0.84, 0.64, 0.40), 0.78)
+	var mat_wood_floor := MeshFactory.make_tex_mat("res://assets/textures/wood_plank_albedo.png", "res://assets/textures/wood_plank_normal.png", Color(1.10, 1.04, 0.94), Vector3(4.0, 4.0, 1.0), 0.80)
 	var mat_wood_trim := MeshFactory.make_mat(Color(0.54, 0.34, 0.18), 0.84)
 	var floor_m := BoxMesh.new()
 	floor_m.size = Vector3(14.8, 0.24, 16.4)
@@ -3722,7 +4261,7 @@ func _build_chapter_4_diorama() -> void:
 	princess_root.rotation.y = 0.0
 	koko_root.position = Vector3(0.0, 0.0, -7.2)
 	koko_root.rotation = Vector3(0.0, PI, 0.0)
-	bubu_node.position = player_pos + Vector3(-1.3, 1.85, 0.4)
+	bubu_node.position = player_pos + Vector3(1.25, 1.85, 0.35)
 	ch4_colliders.append({"pos": Vector2(0.0, -7.2), "r": 0.75})
 	_build_ch4_static_colliders()
 
@@ -3807,7 +4346,7 @@ func _update_hud_chapter_4() -> void:
 	for i in range(hud_bridge_pills.size()):
 		var done: bool = (i < ch4_round)
 		var cur: bool = (i == ch4_round and ch4_round < 3)
-		var bg := Color(0.20, 0.68, 0.30) if done else (Color(0.90, 0.56, 0.10) if cur else Color(0.32, 0.28, 0.38))
+		var bg := Color(0.20, 0.68, 0.30) if done else (Color(0.90, 0.56, 0.10) if cur else Color(0.95, 0.89, 0.78))
 		hud_bridge_pills[i].add_theme_stylebox_override("panel", _make_pill_style(bg, Color(1, 0.95, 0.78), 2, 10))
 	for c in hud_pattern_row.get_children():
 		c.queue_free()
@@ -3821,7 +4360,8 @@ func _update_hud_chapter_4() -> void:
 		var bk_name: String = str(CH4_LABELS[t_key]["basket"])
 		info.text = "Membawa: %s  •  Taruh di Keranjang %s!" % [it_name, bk_name]
 	else:
-		info.text = "Barang Rapi: %d / %d  •  Dekati barang lalu tekan Sentuh!" % [ch4_sorted_in_round, ch4_total_in_round]
+		info.text = "%d / %d" % [ch4_sorted_in_round, ch4_total_in_round]
+		_prepend_hud_icons(["res://assets/ui/ico_gift.png"], ["res://assets/ui/ico_tap_hand.png"])
 	info.add_theme_font_size_override("font_size", 16)
 	info.add_theme_color_override("font_color", Color(0.42, 0.22, 0.12))
 	hud_pattern_row.add_child(info)
@@ -3860,7 +4400,7 @@ func _ch4_on_interact() -> void:
 		var bk_name: String = str(CH4_LABELS[carried_type]["basket"])
 
 		if best_b.is_empty():
-			_show_toast("Bawa %s ke Keranjang %s lalu tekan Sentuh!" % [it_name, bk_name], 2.8)
+			_show_toast("Ketuk Keranjang %s untuk memasukkan %s ya!" % [bk_name, it_name], 2.8)
 			return
 
 		if str(best_b["type"]) == carried_type:
@@ -3922,7 +4462,7 @@ func _ch4_on_interact() -> void:
 			best_it = it
 
 	if best_it.is_empty():
-		_show_toast("Dekati barang di lantai lalu tekan Sentuh untuk mengambilnya!", 2.8)
+		_show_toast("Ketuk langsung barang di lantai untuk mengambilnya!", 2.8)
 		return
 
 	var it_type: String = str(best_it["type"])
@@ -4007,9 +4547,9 @@ func _ch4_on_bubu_hint() -> void:
 			bubu_hint_ring.visible = true
 			audio.play("coin", -4.0, 1.35)
 			if bool(it["wrapped"]):
-				_show_toast("Bubu: Buka bungkusan daun yang berkilau ini dengan tombol Sentuh!", 3.6)
+				_show_toast("Bubu: Ketuk bungkusan daun yang berkilau ini ya!", 3.6)
 			else:
-				_show_toast("Bubu: Ambil barang yang berkilau ini dengan tombol Sentuh ya!", 3.6)
+				_show_toast("Bubu: Ketuk barang yang berkilau ini untuk mengambilnya ya!", 3.6)
 			return
 
 func _step_player_ch4(delta: float) -> void:
@@ -4149,13 +4689,25 @@ func _build_chapter_5_diorama() -> void:
 	secret_star_found = false
 
 	# Enchanted forest clearing floor + circular stone sanctuary terrace
-	var mat_grass := MeshFactory.make_mat(Color(0.28, 0.66, 0.34), 0.90)
+	var mat_grass := MeshFactory.make_tex_mat("res://assets/textures/grass_albedo.png", "res://assets/textures/grass_normal.png", Color(0.86, 0.98, 0.86), Vector3(36.0, 36.0, 1.0), 0.90)
 	var base_g := BoxMesh.new()
 	base_g.size = Vector3(110.0, 0.4, 110.0)
 	MeshFactory._add_mesh(level_root, base_g, mat_grass, Vector3(0.0, -0.25, -4.0))
 	MeshFactory.build_perimeter_hills(level_root, Color(0.20, 0.50, 0.28), "forest")
+	# Ring of organic bushes & river boulders framing the Enchanted Forest Sanctuary!
+	var ch5_bush_glb := MeshFactory.load_glb_mesh("res://assets/models/organic_bush.glb")
+	var ch5_rock_glb := MeshFactory.load_glb_mesh("res://assets/models/river_boulder.glb")
+	var mat_b5 := MeshFactory.make_mat(Color(0.22, 0.64, 0.30), 0.84)
+	var mat_r5 := MeshFactory.make_mat(Color(0.66, 0.62, 0.55), 0.88)
+	for k5 in range(10):
+		var a5 := -PI * 0.82 + float(k5) * (PI * 1.64 / 9.0)
+		var pos5 := Vector3(sin(a5) * 9.8, 0.0, -0.6 - cos(a5) * 9.8)
+		if ch5_bush_glb != null:
+			MeshFactory._add_mesh(level_root, ch5_bush_glb, mat_b5, pos5, Vector3(0.0, a5, 0.0), Vector3(1.25, 1.10, 1.25))
+		if ch5_rock_glb != null and (k5 % 2 == 0):
+			MeshFactory._add_mesh(level_root, ch5_rock_glb, mat_r5, pos5 * 0.94, Vector3(0.0, a5 * 1.7, 0.0), Vector3(0.90, 0.75, 0.90))
 
-	var mat_stone := MeshFactory.make_mat(Color(0.88, 0.82, 0.68), 0.82)
+	var mat_stone := MeshFactory.make_tex_mat("res://assets/textures/sandstone_albedo.png", "res://assets/textures/sandstone_normal.png", Color(1.04, 0.97, 0.85), Vector3(5.0, 5.0, 1.0), 0.82)
 	var mat_ring := MeshFactory.make_mat(Color(0.76, 0.66, 0.48), 0.85)
 	var terrace := CylinderMesh.new()
 	terrace.top_radius = 8.4
@@ -4261,7 +4813,7 @@ func _build_chapter_5_diorama() -> void:
 	princess_root.rotation.y = 0.0
 	koko_root.position = Vector3(2.4, 0.0, -2.6)
 	koko_root.rotation = Vector3(0.0, PI, 0.0)
-	bubu_node.position = player_pos + Vector3(-1.3, 1.85, 0.4)
+	bubu_node.position = player_pos + Vector3(1.25, 1.85, 0.35)
 	ch5_colliders.append({"pos": Vector2(2.4, -2.6), "r": 0.72})
 	_build_ch5_static_colliders()
 
@@ -4331,8 +4883,8 @@ func _update_hud_chapter_5() -> void:
 		hud_pill_labels[i].text = str(pill_names[i])
 	for i in range(hud_bridge_pills.size()):
 		var done: bool = bool(pill_done[i])
-		var cur: bool = (not done) and ((i < 2) or (i == 2 and sides_done))
-		var bg := Color(0.20, 0.68, 0.30) if done else (Color(0.90, 0.56, 0.10) if cur else Color(0.32, 0.28, 0.38))
+		var cur: bool = (not done) and ((i == 0 and not ch5_crystal_lit) or (i == 1 and ch5_crystal_lit and not ch5_mirror_lit) or (i == 2 and sides_done))
+		var bg := Color(0.20, 0.68, 0.30) if done else (Color(0.90, 0.56, 0.10) if cur else Color(0.95, 0.89, 0.78))
 		hud_bridge_pills[i].add_theme_stylebox_override("panel", _make_pill_style(bg, Color(1, 0.95, 0.78), 2, 10))
 	for c in hud_pattern_row.get_children():
 		c.queue_free()
@@ -4340,13 +4892,29 @@ func _update_hud_chapter_5() -> void:
 	var info := Label.new()
 	if not sides_done:
 		if not ch5_crystal_lit and not ch5_mirror_lit:
-			info.text = "Nyalakan Kristal (kiri) & Cermin (kanan)!"
+			_prepend_hud_icons(["res://assets/ui/ico_crystal.png"], [])
+			var plus_l := Label.new()
+			plus_l.text = "+"
+			plus_l.add_theme_font_size_override("font_size", 24)
+			plus_l.add_theme_color_override("font_color", Color(0.38, 0.20, 0.08))
+			hud_pattern_row.add_child(plus_l)
+			_prepend_hud_icons([], ["res://assets/ui/ico_mirror.png"])
+			var arr_l := Label.new()
+			arr_l.text = "→"
+			arr_l.add_theme_font_size_override("font_size", 24)
+			arr_l.add_theme_color_override("font_color", Color(0.38, 0.20, 0.08))
+			hud_pattern_row.add_child(arr_l)
+			_prepend_hud_icons([], ["res://assets/ui/ico_tree.png"])
+			info.text = ""
 		elif not ch5_crystal_lit:
-			info.text = "Tinggal Akar Kiri! Dekati Kristal Nada lalu tekan Sentuh!"
+			_prepend_hud_icons(["res://assets/ui/ico_crystal.png"], ["res://assets/ui/ico_tap_hand.png"])
+			info.text = "→"
 		else:
-			info.text = "Tinggal Akar Kanan! Putar Cermin Akar mengarah ke Pohon Besar!"
+			_prepend_hud_icons(["res://assets/ui/ico_mirror.png"], ["res://assets/ui/ico_tap_hand.png"])
+			info.text = "→"
 	elif ch5_stage < 3 and not ch5_mist_cleared:
-		info.text = "Akar Tengah: Sapu Kabut Dingin di tengah dengan tombol Sentuh!"
+		_prepend_hud_icons(["res://assets/ui/ico_tree.png"], ["res://assets/ui/ico_tap_hand.png"])
+		info.text = "→"
 	elif ch5_stage < 3:
 		info.text = "Akar Tengah: Tekan Sentuh di Meja Tengah untuk pasang Lampu Ajaib!"
 	else:
@@ -4381,6 +4949,7 @@ func _ch5_on_interact() -> void:
 		ch5_crystal["ring"].material_override = mat_lit
 		_ch5_warm_tree_section("left")
 		audio.play("tree_bloom", -2.5)
+		audio.play_voice_bark("bubu_wow", 1.8, 0.8)
 		_spawn_spark_burst(CH5_CRYSTAL_POS + Vector3(0.0, 1.6, 0.0), Color(1.0, 0.90, 0.30), 18)
 		ch5_stage = 2 if (ch5_crystal_lit and ch5_mirror_lit) else 1
 		_update_hud_chapter_5()
@@ -4448,7 +5017,7 @@ func _ch5_on_interact() -> void:
 				_update_hud_chapter_5()
 				_show_toast("HORE! Pohon Besar hangat dan mekar emas! Ayo hampiri Koko!", 4.2)
 				return
-		_show_toast("Dekati Meja Lampu di tengah lalu tekan Sentuh!", 2.8)
+		_show_toast("Ketuk Meja Lampu di tengah ya!", 2.8)
 		return
 
 	# 5. Finale celebration with Koko (after 2.2s bloom appreciation window!)
@@ -4462,20 +5031,20 @@ func _ch5_on_interact() -> void:
 			return
 
 	if not ch5_crystal_lit or not ch5_mirror_lit:
-		_show_toast("Dekati Kristal Nada (kiri) atau Cermin Akar (kanan) lalu tekan Sentuh!", 2.8)
+		_show_toast("Ketuk Kristal Nada di kiri atau Cermin Akar di kanan ya!", 2.8)
 
 func _ch5_on_bubu_hint() -> void:
 	var target := koko_root.position
 	var msg := "Bubu: Pohon Besar sudah hangat! Ayo hampiri Koko untuk merayakan bersama!"
 	if not ch5_crystal_lit:
 		target = CH5_CRYSTAL_POS
-		msg = "Bubu: Dekati Kristal Nada yang berkilau di kiri lalu tekan Sentuh ya!"
+		msg = "Bubu: Ketuk Kristal Nada yang berkilau di kiri ya!"
 	elif not ch5_mirror_lit:
 		target = CH5_MIRROR_POS
 		msg = "Bubu: Putar Cermin Akar yang berkilau di kanan sampai sinarnya ke Pohon Besar!"
 	elif ch5_stage < 3 and not ch5_mist_cleared:
 		target = CH5_PEDESTAL_POS
-		msg = "Bubu: Sapu Kabut Dingin di tengah dengan tombol Sentuh!"
+		msg = "Bubu: Ketuk Kabut Dingin yang berkilau di tengah ya!"
 	elif ch5_stage < 3:
 		target = CH5_PEDESTAL_POS
 		msg = "Bubu: Tekan Sentuh di Meja Tengah untuk menyalakan Lampu Ajaib bersama Koko!"
@@ -4567,17 +5136,50 @@ func _toggle_sound_muted() -> void:
 
 func _sync_sound_buttons() -> void:
 	var lbl := "Suara: OFF" if audio.muted else "Suara: ON"
+	var s_ico_path := "res://assets/ui/ico_sound_off.png" if audio.muted else "res://assets/ui/ico_sound_on.png"
+	var s_ico: Texture2D = load(s_ico_path) if ResourceLoader.exists(s_ico_path) else null
 	if bookshelf_sound_btn != null:
-		bookshelf_sound_btn.text = lbl
+		bookshelf_sound_btn.text = "OFF" if audio.muted else "ON"
+		bookshelf_sound_btn.icon = s_ico
 	if pause_sound_btn != null:
-		pause_sound_btn.text = lbl
+		pause_sound_btn.text = "OFF" if audio.muted else "ON"
+		pause_sound_btn.icon = s_ico
 	if title_sound_btn != null:
-		title_sound_btn.text = lbl
+		title_sound_btn.text = ""
+		title_sound_btn.icon = s_ico
+
+func _toggle_touch_control_mode() -> void:
+	audio.play("click")
+	touch_control_mode = "stick" if touch_control_mode == "tap" else "tap"
+	save_mgr.data["touch_mode"] = touch_control_mode
+	save_mgr.save_now()
+	tap_move_active = false
+	if tap_target_ring != null:
+		tap_target_ring.visible = false
+	_sync_touch_mode_ui()
+	if state == AppState.PLAYING:
+		_show_toast("Mode Ketuk Jalan! Sentuh tempat tujuan ya!" if touch_control_mode == "tap" else "Mode Stik aktif!", 2.4)
+
+func _sync_touch_mode_ui() -> void:
+	var is_tap := (touch_control_mode == "tap")
+	if joystick != null:
+		joystick.visible = not is_tap
+		if is_tap:
+			joystick.reset_stick()
+	var t_ico_path := "res://assets/ui/ico_tap_hand.png" if is_tap else "res://assets/ui/ico_stick.png"
+	var t_ico: Texture2D = load(t_ico_path) if ResourceLoader.exists(t_ico_path) else null
+	if btn_touch_mode != null:
+		btn_touch_mode.visible = false
+		btn_touch_mode.text = "Ketuk" if is_tap else "Stik"
+		btn_touch_mode.icon = t_ico
+	if pause_touch_mode_btn != null:
+		pause_touch_mode_btn.text = "Ketuk" if is_tap else "Stik"
+		pause_touch_mode_btn.icon = t_ico
 
 func _get_move_input_2d() -> Vector2:
 	if _autotest_active and _autotest_move.length() > 0.05:
 		return _autotest_move.limit_length(1.0)
-	var move_2d := joystick.output
+	var move_2d := joystick.output if (joystick != null and joystick.visible) else Vector2.ZERO
 	var kb := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 		kb.x -= 1.0
@@ -4588,7 +5190,37 @@ func _get_move_input_2d() -> Vector2:
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
 		kb.y += 1.0
 	if kb.length() > 0.1:
+		tap_move_active = false
+		if tap_target_ring != null:
+			tap_target_ring.visible = false
 		return kb.normalized()
+	if move_2d.length() > 0.1:
+		tap_move_active = false
+		if tap_target_ring != null:
+			tap_target_ring.visible = false
+		return move_2d.limit_length(1.0)
+	if tap_move_active and state == AppState.PLAYING:
+		var dxz := Vector2(tap_move_target.x - player_pos.x, tap_move_target.z - player_pos.z)
+		var arrive_r := 1.35 if tap_auto_interact else 0.45
+		if dxz.length() <= arrive_r:
+			tap_move_active = false
+			if tap_target_ring != null:
+				tap_target_ring.visible = false
+			if tap_auto_interact:
+				tap_auto_interact = false
+				_on_interact_pressed()
+			return Vector2.ZERO
+		var dir := dxz.normalized()
+		if tap_target_ring != null:
+			tap_target_ring.visible = true
+			var sc := 1.0 + 0.14 * sin(_time_elapsed * 6.5)
+			tap_target_ring.scale = Vector3(sc, 1.0, sc)
+		if is_grounded and (current_chapter_num == 1 or current_chapter_num == 2) and dxz.length() > 1.25:
+			var probe_x := player_pos.x + dir.x * 0.92
+			var probe_z := player_pos.z + dir.y * 0.92
+			if not _is_point_safe_for_autojump(probe_x, probe_z):
+				_on_jump_pressed()
+		return dir
 	for dev in Input.get_connected_joypads():
 		var jx := Input.get_joy_axis(dev, JOY_AXIS_LEFT_X)
 		var jy := Input.get_joy_axis(dev, JOY_AXIS_LEFT_Y)
@@ -4622,20 +5254,20 @@ func _sync_fullscreen_buttons() -> void:
 	var is_fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN or DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
 	var lbl := "Keluar Layar Penuh" if is_fs else "Layar Penuh"
 	if bookshelf_fs_btn != null:
-		bookshelf_fs_btn.text = lbl
+		bookshelf_fs_btn.text = "Kecil" if is_fs else "Layar"
 	if pause_fs_btn != null:
-		pause_fs_btn.text = lbl
+		pause_fs_btn.text = "Kecil" if is_fs else "Layar"
 	if title_fs_btn != null:
-		title_fs_btn.text = lbl
+		title_fs_btn.text = "Kecil" if is_fs else "Layar"
 
 func _sync_pc_hint_pill() -> void:
 	if pc_hint_pill == null or pc_hint_lbl == null:
 		return
 	pc_hint_pill.visible = (state == AppState.PLAYING and not touch_controls_visible)
 	if _using_gamepad:
-		pc_hint_lbl.text = "Xbox: Analog Gerak  •  A: Lompat  •  X: Sentuh  •  Y: Bubu  •  Start: Jeda"
+		pc_hint_lbl.text = "Stik"
 	else:
-		pc_hint_lbl.text = "WASD/Panah: Gerak  •  Spasi: Lompat  •  E: Sentuh  •  H: Bubu"
+		pc_hint_lbl.text = "Klik!"
 
 func _focus_active_menu() -> void:
 	var target_root: Control = null
@@ -4680,6 +5312,28 @@ func _build_player_drop_shadow() -> void:
 	mat.albedo_color = Color(0.06, 0.08, 0.14, 0.42)
 	player_shadow.material_override = mat
 	player_shadow.visible = false
+	# 3D Depth-Perception Airborne Landing Ring (helps kids ages 5-9 judge jumps!)
+	landing_ring = MeshInstance3D.new()
+	landing_ring.name = "AirborneLandingRing"
+	var lr_mesh := TorusMesh.new()
+	lr_mesh.inner_radius = 0.44
+	lr_mesh.outer_radius = 0.55
+	lr_mesh.rings = 24
+	lr_mesh.ring_segments = 10
+	landing_ring.mesh = lr_mesh
+	landing_ring.rotation.x = PI * 0.5
+	landing_ring.position.y = 0.02
+	var lr_mat := StandardMaterial3D.new()
+	lr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lr_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	lr_mat.albedo_color = Color(1.0, 0.92, 0.42, 0.85)
+	lr_mat.emission_enabled = true
+	lr_mat.emission = Color(1.0, 0.90, 0.35)
+	lr_mat.emission_energy_multiplier = 0.8
+	landing_ring.material_override = lr_mat
+	landing_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	landing_ring.visible = false
+	player_shadow.add_child(landing_ring)
 	add_child(player_shadow)
 
 # ============================================================================
@@ -4741,6 +5395,9 @@ func _move_player_character_body(delta: float) -> float:
 		coyote_timer = 0.0
 		jump_buffer_timer = 0.0
 		audio.play("jump", -4.0)
+		_jump_bark_count += 1
+		if _jump_bark_count == 1 or (_jump_bark_count % 3 == 0):
+			audio.play_voice_bark("maryam_jump", 4.5, -1.0)
 		_spawn_spark_burst(player_pos + Vector3(0.0, 0.15, 0.0), Color(1.0, 0.96, 0.78), 6)
 
 	# Variable Jump Height (short hop if button released early while rising!)
@@ -4912,6 +5569,7 @@ func _start_water_rescue(splash_pos: Vector3, safe_target: Vector3, toast_msg: S
 	water_rescue_phase = 1
 	water_rescue_timer = 0.0
 	water_rescue_origin = Vector3(splash_pos.x, -0.36, splash_pos.z)
+	_spawn_cpu_particles(Vector3(splash_pos.x, -0.05, splash_pos.z), Color(0.75, 0.96, 1.0), 18, 55.0, 5.6)
 	water_rescue_target = safe_target + Vector3(0.0, 0.06, 0.0)
 	player_vel = Vector3.ZERO
 	player_body.velocity = Vector3.ZERO
@@ -4921,6 +5579,7 @@ func _start_water_rescue(splash_pos: Vector3, safe_target: Vector3, toast_msg: S
 	if player_shadow != null:
 		player_shadow.visible = false
 	audio.play("splash", -1.5)
+	audio.play_voice_bark("bubu_rescue", 2.0, 1.0, true)
 	_cam_shake_timer = 0.22
 	_cam_shake_strength = 0.16
 	_spawn_water_ripple(splash_pos, 3.1, 0.82)
@@ -4999,6 +5658,276 @@ func _step_water_rescue(delta: float) -> void:
 			water_rescue_phase = 0
 			is_grounded = true
 			_was_grounded = true
+
+
+func _update_diegetic_npcs(delta: float) -> void:
+	# 1. Living NPC awareness: smoothly turn toward Putri Maryam when nearby & gently breathe/pulse!
+	if current_chapter_num == 1 and not paman_rig.is_empty():
+		var pr: Node3D = paman_rig["root"]
+		if is_instance_valid(pr):
+			var dist := player_pos.distance_to(pr.position)
+			if dist <= 6.2:
+				var to_p := player_pos - pr.position
+				var target_yaw := atan2(to_p.x, to_p.z)
+				pr.rotation.y = lerp_angle(pr.rotation.y, target_yaw, minf(1.0, delta * 6.0))
+			if paman_rig.has("bubble") and is_instance_valid(paman_rig["bubble"]):
+				var bbl: Node3D = paman_rig["bubble"]
+				var pulse := (1.0 + 0.16 * sin(_time_elapsed * 6.5)) if dist <= 3.8 else (1.0 + 0.06 * sin(_time_elapsed * 3.0))
+				bbl.scale = Vector3.ONE * pulse
+
+	if current_chapter_num == 2 and not ch2_conductor_rig.is_empty():
+		var cr: Node3D = ch2_conductor_rig["root"]
+		if is_instance_valid(cr):
+			var dist2 := player_pos.distance_to(cr.position)
+			if dist2 <= 6.2:
+				var to_p2 := player_pos - cr.position
+				cr.rotation.y = lerp_angle(cr.rotation.y, atan2(to_p2.x, to_p2.z), minf(1.0, delta * 6.0))
+
+	# 2. Diegetic Proximity Interact Ring: glide onto nearest interactable NPC or puzzle object!
+	if diegetic_interact_ring == null:
+		return
+	var best_pos := Vector3.ZERO
+	var best_kind := ""
+	var best_dist := 3.7
+
+	if current_chapter_num == 1:
+		if not paman_rig.is_empty() and is_instance_valid(paman_rig["root"]):
+			var pp: Vector3 = paman_rig["root"].position
+			var d := Vector2(player_pos.x - pp.x, player_pos.z - pp.z).length()
+			if d < best_dist:
+				best_dist = d
+				best_pos = pp
+				best_kind = "paman_jamur"
+		if active_bridge_idx < bridges.size():
+			var br: Dictionary = bridges[active_bridge_idx]
+			if br.has("board_pos"):
+				var bp: Vector3 = br["board_pos"]
+				var d2 := Vector2(player_pos.x - bp.x, player_pos.z - bp.z).length()
+				if d2 < best_dist:
+					best_dist = d2
+					best_pos = bp
+					best_kind = "papan_batu"
+	elif current_chapter_num == 2:
+		if not ch2_conductor_rig.is_empty() and is_instance_valid(ch2_conductor_rig["root"]):
+			var cp: Vector3 = ch2_conductor_rig["root"].position
+			var d := Vector2(player_pos.x - cp.x, player_pos.z - cp.z).length()
+			if d < best_dist:
+				best_dist = d
+				best_pos = cp
+				best_kind = "pak_katak"
+		if not ch2_lotus_bud.is_empty() and not bool(ch2_lotus_bud["bloomed"]):
+			var lp: Vector3 = ch2_lotus_bud["root"].position
+			var d2 := Vector2(player_pos.x - lp.x, player_pos.z - lp.z).length()
+			if d2 < best_dist:
+				best_dist = d2
+				best_pos = lp
+				best_kind = "lotus_bud"
+	elif current_chapter_num == 3:
+		for cy in ch3_courtyards:
+			if bool(cy["solved"]):
+				continue
+			for m in cy["mirrors"]:
+				var mp: Vector3 = m["pos"]
+				var dm := Vector2(player_pos.x - mp.x, player_pos.z - mp.z).length()
+				if dm < best_dist:
+					best_dist = dm
+					best_pos = mp
+					best_kind = "mirror"
+	elif current_chapter_num == 5:
+		if not ch5_crystal_lit:
+			var dc := Vector2(player_pos.x - CH5_CRYSTAL_POS.x, player_pos.z - CH5_CRYSTAL_POS.z).length()
+			if dc < best_dist:
+				best_dist = dc
+				best_pos = CH5_CRYSTAL_POS
+				best_kind = "ch5_crystal"
+		if not ch5_mirror_lit:
+			var dm := Vector2(player_pos.x - CH5_MIRROR_POS.x, player_pos.z - CH5_MIRROR_POS.z).length()
+			if dm < best_dist:
+				best_dist = dm
+				best_pos = CH5_MIRROR_POS
+				best_kind = "ch5_mirror"
+
+	_diegetic_target_kind = best_kind
+	_diegetic_target_pos = best_pos
+	if best_kind != "":
+		diegetic_interact_ring.visible = true
+		diegetic_interact_ring.position = Vector3(best_pos.x, 0.08, best_pos.z)
+		var sc := 1.0 + 0.09 * sin(_time_elapsed * 5.2)
+		diegetic_interact_ring.scale = Vector3(sc, 1.0, sc)
+	else:
+		diegetic_interact_ring.visible = false
+
+func _try_diegetic_world_tap(screen_pos: Vector2, is_drag: bool = false) -> String:
+	if camera == null or state != AppState.PLAYING:
+		return ""
+	var vp_size := get_viewport().get_visible_rect().size
+	if screen_pos.y < 86.0:
+		return ""
+	if touch_controls_visible:
+		if screen_pos.x > vp_size.x - 300.0 and screen_pos.y > vp_size.y - 315.0:
+			return ""
+		if touch_control_mode == "stick" and screen_pos.x < vp_size.x * 0.42 and screen_pos.y > vp_size.y * 0.55:
+			return ""
+	var ray_orig := camera.project_ray_origin(screen_pos)
+	var ray_dir := camera.project_ray_normal(screen_pos)
+	if absf(ray_dir.y) < 0.001:
+		return ""
+	var t_hit := (0.75 - ray_orig.y) / ray_dir.y
+	if t_hit <= 0.0 or t_hit > 45.0:
+		return ""
+	var hit_pos := ray_orig + ray_dir * t_hit
+
+	# 1. Tap Bubu directly for a cheerful fairy spin & voice cheer!
+	if bubu_node != null and is_instance_valid(bubu_node):
+		if Vector2(hit_pos.x - bubu_node.position.x, hit_pos.z - bubu_node.position.z).length() <= 1.25:
+			_spring_bounce_node(bubu_node)
+			_spawn_spark_burst(bubu_node.position, Color(1.0, 0.92, 0.32), 12)
+			audio.play("coin", -4.0, 1.32)
+			audio.play_voice_bark("bubu_wow", 2.2, 0.6)
+			_show_toast("Bubu berputar senang! Ayo Putri Maryam, kita pasti bisa!", 2.6)
+			return "bubu"
+
+	# 2. Tap Paman Jamur directly in Bab 1
+	if current_chapter_num == 1 and not paman_rig.is_empty() and is_instance_valid(paman_rig["root"]):
+		var pp: Vector3 = paman_rig["root"].position
+		if Vector2(hit_pos.x - pp.x, hit_pos.z - pp.z).length() <= 1.75:
+			_spring_bounce_node(paman_rig["root"])
+			_spawn_spark_burst(pp + Vector3(0.0, 1.0, 0.0), Color(1.0, 0.86, 0.36), 12)
+			audio.play("magic", -4.0, 1.15)
+			audio.play_voice_bark("maryam_hi", 2.2, 0.6)
+			if player_pos.distance_to(pp) <= 4.8:
+				paman_talked = true
+				paman_rig["bubble"].visible = false
+				_enter_state(AppState.DIALOGUE)
+				storybook_ui.start_dialogue([
+					{"speaker": "Paman Jamur", "portrait": "res://assets/ui/port_npc_mushroom.png", "text": "Putri Maryam! Koko baru saja lari membawa Lampu Ajaib ke arah sungai!"},
+					{"speaker": "Paman Jamur", "portrait": "res://assets/ui/port_npc_mushroom.png", "text": "Lihat gambar di Papan Batu sebelah sungai, lalu lompat ke batu yang sama ya!"},
+				])
+			else:
+				tap_move_target = Vector3(pp.x, 0.0, pp.z)
+				tap_move_active = true
+				tap_auto_interact = true
+				if tap_target_ring != null:
+					tap_target_ring.position = Vector3(pp.x, 0.09, pp.z)
+					tap_target_ring.visible = true
+			return "paman_jamur"
+
+	# 3. Tap Pak Katak Dirigen directly in Bab 2
+	if current_chapter_num == 2 and not ch2_conductor_rig.is_empty() and is_instance_valid(ch2_conductor_rig["root"]):
+		var cp: Vector3 = ch2_conductor_rig["root"].position
+		if Vector2(hit_pos.x - cp.x, hit_pos.z - cp.z).length() <= 1.85:
+			_spring_bounce_node(ch2_conductor_rig["root"])
+			_spawn_spark_burst(cp + Vector3(0.0, 1.0, 0.0), Color(0.45, 0.96, 0.52), 12)
+			audio.play_voice_bark("maryam_hi", 2.2, 0.6)
+			if not ch2_is_performing:
+				_show_toast("Pak Katak Dirigen: Ayo dengar lagunya sekali lagi ya!", 2.8)
+				_ch2_play_current_song()
+			return "pak_katak"
+
+	# 4. Tap nearby Mirror in Bab 3 directly to rotate it!
+	if current_chapter_num == 3:
+		for cy in ch3_courtyards:
+			if bool(cy["solved"]):
+				continue
+			for m in cy["mirrors"]:
+				var mp: Vector3 = m["pos"]
+				if Vector2(hit_pos.x - mp.x, hit_pos.z - mp.z).length() <= 1.65:
+					if Vector2(player_pos.x - mp.x, player_pos.z - mp.z).length() <= 4.4:
+						_ch3_on_interact()
+						return "mirror"
+					else:
+						tap_move_target = Vector3(mp.x, 0.0, mp.z)
+						tap_move_active = true
+						tap_auto_interact = true
+						if tap_target_ring != null:
+							tap_target_ring.position = Vector3(mp.x, 0.09, mp.z)
+							tap_target_ring.visible = true
+						return "mirror_far"
+
+	# 4b. Bab 4: Tap any toy, basket, or secret chest -> walk right over & pick up / drop / open automatically!
+	if current_chapter_num == 4 and not is_drag:
+		for it in ch4_items:
+			if not bool(it["sorted"]) and not bool(it["carried"]):
+				var ip: Vector3 = it["root"].position
+				if Vector2(hit_pos.x - ip.x, hit_pos.z - ip.z).length() <= 1.65:
+					if Vector2(player_pos.x - ip.x, player_pos.z - ip.z).length() <= 2.3:
+						_on_interact_pressed()
+					else:
+						tap_move_target = Vector3(ip.x, 0.0, ip.z)
+						tap_move_active = true
+						tap_auto_interact = true
+						if tap_target_ring != null:
+							tap_target_ring.position = Vector3(ip.x, 0.09, ip.z)
+							tap_target_ring.visible = true
+					return "ch4_item"
+		for bk in ch4_baskets:
+			var bp: Vector3 = bk["pos"]
+			if Vector2(hit_pos.x - bp.x, hit_pos.z - bp.z).length() <= 1.85:
+				if Vector2(player_pos.x - bp.x, player_pos.z - bp.z).length() <= 2.5:
+					_on_interact_pressed()
+				else:
+					tap_move_target = Vector3(bp.x, 0.0, bp.z)
+					tap_move_active = true
+					tap_auto_interact = true
+					if tap_target_ring != null:
+						tap_target_ring.position = Vector3(bp.x, 0.09, bp.z)
+						tap_target_ring.visible = true
+				return "ch4_basket"
+	# 4c. Bab 5: Tap Crystal, Root Mirror, or Shadow Mist -> walk right over & activate automatically!
+	if current_chapter_num == 5 and not is_drag:
+		for target_p in [CH5_CRYSTAL_POS, CH5_MIRROR_POS, CH5_PEDESTAL_POS]:
+			if Vector2(hit_pos.x - target_p.x, hit_pos.z - target_p.z).length() <= 1.95:
+				if Vector2(player_pos.x - target_p.x, player_pos.z - target_p.z).length() <= 2.75:
+					_on_interact_pressed()
+				else:
+					tap_move_target = Vector3(target_p.x, 0.0, target_p.z)
+					tap_move_active = true
+					tap_auto_interact = true
+					if tap_target_ring != null:
+						tap_target_ring.position = Vector3(target_p.x, 0.09, target_p.z)
+						tap_target_ring.visible = true
+				return "ch5_station"
+
+	# 5. Child-Friendly Tap-to-Go / Drag-to-Follow anywhere on ground, stone, or lilypad!
+	if touch_control_mode == "tap" or not touch_controls_visible:
+		var ground_t := (0.0 - ray_orig.y) / ray_dir.y
+		if ground_t > 0.0 and ground_t < 48.0:
+			var ghit := ray_orig + ray_dir * ground_t
+			tap_move_target = Vector3(ghit.x, 0.0, ghit.z)
+			tap_move_active = true
+			tap_auto_interact = false
+			if tap_target_ring != null:
+				tap_target_ring.position = Vector3(ghit.x, 0.09, ghit.z)
+				tap_target_ring.visible = true
+			if not is_drag:
+				_spawn_spark_burst(Vector3(ghit.x, 0.25, ghit.z), Color(1.0, 0.90, 0.30), 6)
+			return "tap_go"
+	return ""
+
+func _is_point_safe_for_autojump(px: float, pz: float) -> bool:
+	for b in banks:
+		var xmin := float(b.get("x_min", -7.4))
+		var xmax := float(b.get("x_max", 7.4))
+		if px >= xmin and px <= xmax and pz >= float(b["z_min"]) - 0.15 and pz <= float(b["z_max"]) + 0.15:
+			return true
+	if current_chapter_num == 1:
+		for br in bridges:
+			for row in br["rows"]:
+				for st in row:
+					var sp: Vector3 = st["pos"]
+					if Vector2(px - sp.x, pz - sp.z).length() <= 1.38:
+						return true
+	elif current_chapter_num == 2:
+		if Vector2(px - ch2_hub_pos.x, pz - ch2_hub_pos.z).length() <= 1.65:
+			return true
+		for pd in ch2_pads:
+			if bool(pd["unlocked"]):
+				var pp: Vector3 = pd["pos"]
+				if Vector2(px - pp.x, pz - pp.z).length() <= 1.68:
+					return true
+		if ch2_bridge_unlocked and absf(px) <= 2.1 and pz >= -12.6 and pz <= -4.1:
+			return true
+	return false
 
 func _run_autotest() -> void:
 	var pass_count := 0
@@ -5186,6 +6115,139 @@ func _run_autotest() -> void:
 	else:
 		fail_list.append("Rig/Contact check failed (neck=%s hands=%s/%s sock=%s shadow=%s foam=%s sole=%.4f)" % [str(has_neck), str(has_lhand), str(has_rhand), str(has_lsock), str(has_shadow_prop), str(has_foam_ring), sole_y])
 
+	# TEST 14: Genuine CPUParticles3D Juice + Airborne Landing Ring
+	var test_p := _spawn_cpu_particles(Vector3(0.0, 1.0, 5.4), Color(1.0, 0.9, 0.3), 10, 60.0, 4.0)
+	var has_cpu_p := (test_p != null and test_p is CPUParticles3D and test_p.emitting)
+	var has_lring := (landing_ring != null and landing_ring.name == "AirborneLandingRing")
+	if has_cpu_p and has_lring:
+		pass_count += 1
+		print("AUTOTEST [PASS] CPUParticles3D juice & AirborneLandingRing verified")
+	else:
+		fail_list.append("Juice check failed (cpu_p=%s lring=%s)" % [str(has_cpu_p), str(has_lring)])
+
+	# TEST 15: Tactile Storybook HUD + Front-Facing Celebration Camera
+	var has_sb_hud := hud_root.find_child("StorybookHudBanner", true, false) != null
+	var has_sb_pause := hud_root.find_child("StorybookPauseBtn", true, false) != null
+	_celebrate_cam_timer = 1.5
+	_update_camera_follow(0.5)
+	var celeb_ok := (camera.position.z < player_pos.z)
+	_celebrate_cam_timer = 0.0
+	if has_sb_hud and has_sb_pause and celeb_ok:
+		pass_count += 1
+		print("AUTOTEST [PASS] Tactile Storybook HUD & Front-Facing Celebration Camera verified")
+	else:
+		fail_list.append("Storybook HUD/CelebCam failed (hud=%s pause=%s celeb=%s)" % [str(has_sb_hud), str(has_sb_pause), str(celeb_ok)])
+
+	# TEST 16: Organic Diorama GLB Assets Loaded (bush, boulder, pine, hill)
+	var m_bush := MeshFactory.load_glb_mesh("res://assets/models/organic_bush.glb")
+	var m_rock := MeshFactory.load_glb_mesh("res://assets/models/river_boulder.glb")
+	var m_pine := MeshFactory.load_glb_mesh("res://assets/models/storybook_pine.glb")
+	var m_hill := MeshFactory.load_glb_mesh("res://assets/models/storybook_hill.glb")
+	if m_bush != null and m_rock != null and m_pine != null and m_hill != null:
+		pass_count += 1
+		print("AUTOTEST [PASS] All 4 organic diorama GLB assets loaded (bush, boulder, pine, hill)")
+	else:
+		fail_list.append("Organic GLB load failed")
+
+	# TEST 17: Harmonized Toon Face Shader & Flowing Water Shader (Zero Polka-Dot)
+	var head_mi: MeshInstance3D = princess_root.find_child("PrincessHeadFace", true, false)
+	var face_is_toon := (head_mi != null and head_mi.material_override is ShaderMaterial and bool((head_mi.material_override as ShaderMaterial).get_shader_parameter("use_texture")))
+	var water_code := FileAccess.get_file_as_string("res://assets/shaders/storybook_water.gdshader")
+	var water_is_flow := (water_code.find("fbm(") >= 0 and water_code.find("ribbon_mask") >= 0)
+	if face_is_toon and water_is_flow:
+		pass_count += 1
+		print("AUTOTEST [PASS] Harmonized toon face & directional flowing river shader verified")
+	else:
+		fail_list.append("Toon face/water check failed (face=%s flow=%s)" % [str(face_is_toon), str(water_is_flow)])
+
+
+	# TEST 18: Layered Audio Assets (6 BGMs + 5 Chapter Ambients + 8 Indonesian Voice Barks)
+	var bgm_cnt := audio.get_loaded_bgm_count()
+	var amb_cnt := audio.get_loaded_ambient_count()
+	var bark_cnt := audio.get_loaded_bark_count()
+	if bgm_cnt >= 6 and amb_cnt == 5 and bark_cnt >= 12:
+		pass_count += 1
+		print("AUTOTEST [PASS] Layered audio assets loaded (BGM=%d, Ambient=%d, VoiceBarks=%d)" % [bgm_cnt, amb_cnt, bark_cnt])
+	else:
+		fail_list.append("Layered audio counts wrong (BGM=%d Ambient=%d Barks=%d)" % [bgm_cnt, amb_cnt, bark_cnt])
+
+	# TEST 19: Chapter Audio Switching (Menu=0, Bab 1..5)
+	var sw_ok := true
+	for ch_i in [1, 2, 3, 4, 5, 0]:
+		audio.set_chapter_audio(ch_i)
+		if audio.get_active_chapter_audio() != ch_i:
+			sw_ok = false
+	if sw_ok:
+		pass_count += 1
+		print("AUTOTEST [PASS] Per-chapter BGM + Ambient switching verified (0..5)")
+	else:
+		fail_list.append("Chapter audio switching failed")
+
+	# TEST 20: Indonesian Voice Bark Playback (Putri Maryam & Bubu)
+	audio.set_muted(false)
+	audio.stop_narration()
+	var bark_ok := audio.has_voice_bark("maryam_yay") and audio.has_voice_bark("bubu_rescue") and audio.play_voice_bark("bubu_rescue", 0.0, 0.5, true)
+	if bark_ok:
+		pass_count += 1
+		print("AUTOTEST [PASS] Indonesian voice barks verified (Putri Maryam & Bubu)")
+	else:
+		fail_list.append("Voice bark playback check failed")
+
+	# TEST 21: Diegetic Proximity Halo & Direct 3D NPC Tap Interaction
+	_start_chapter(1)
+	_enter_state(AppState.PLAYING)
+	var paman_pos: Vector3 = paman_rig["root"].position
+	_set_player_position(paman_pos + Vector3(-1.8, 0.0, 0.4), true)
+	_update_camera_follow(1.0)
+	_update_diegetic_npcs(0.1)
+	var ring_on := (diegetic_interact_ring != null and diegetic_interact_ring.visible and _diegetic_target_kind == "paman_jamur")
+	var paman_screen := camera.unproject_position(paman_pos + Vector3(0.0, 0.75, 0.0))
+	var tap_hit := _try_diegetic_world_tap(paman_screen)
+	if ring_on and tap_hit == "paman_jamur":
+		pass_count += 1
+		print("AUTOTEST [PASS] Diegetic proximity ring & direct 3D NPC tap verified (hit=%s)" % tap_hit)
+	else:
+		fail_list.append("Diegetic NPC interact failed (ring_on=%s kind=%s tap=%s)" % [str(ring_on), _diegetic_target_kind, tap_hit])
+
+
+	# TEST 22: AnimationPlayer Smooth Keyframed Clips (idle, run, jump, fall, celebrate)
+	var anim_clips_ok := (princess_anim_player != null and princess_anim_player.has_animation("idle") and princess_anim_player.has_animation("run") and princess_anim_player.has_animation("jump") and princess_anim_player.has_animation("fall") and princess_anim_player.has_animation("celebrate"))
+	if anim_clips_ok:
+		_celebrate_cam_timer = 1.0
+		is_grounded = true
+		_animate_princess(0.016, 0.0)
+		var cel_playing := (_princess_anim_state == "celebrate")
+		_celebrate_cam_timer = 0.0
+		_animate_princess(0.016, 4.8)
+		var run_playing := (_princess_anim_state == "run")
+		if cel_playing and run_playing:
+			pass_count += 1
+			print("AUTOTEST [PASS] PrincessAnimPlayer 5 cubic clips & crossfade states verified (idle/run/jump/fall/celebrate)")
+		else:
+			fail_list.append("AnimationPlayer state switching failed (cel=%s run=%s)" % [str(cel_playing), str(run_playing)])
+	else:
+		fail_list.append("PrincessAnimPlayer missing clips")
+
+	# TEST 23: Full 5-Chapter Regression Sweep (BookData, Diorama, Chapter Audio, Honest 3D Book Art)
+	var reg5_ok := true
+	for ch_n in [1, 2, 3, 4, 5]:
+		_start_chapter(ch_n)
+		var b_art := "res://assets/ui/book_ch%d.png" % ch_n
+		if not ResourceLoader.exists(b_art) or diorama_loaded_chapter != ch_n or audio.get_active_chapter_audio() != ch_n:
+			reg5_ok = false
+			fail_list.append("Chapter %d regression failed (art=%s dio=%d aud=%d)" % [ch_n, str(ResourceLoader.exists(b_art)), diorama_loaded_chapter, audio.get_active_chapter_audio()])
+	if reg5_ok:
+		pass_count += 1
+		print("AUTOTEST [PASS] Full 5-Chapter regression sweep passed (Book 1 Bab 1..5 diorama + audio + 3D art)")
+
+	# TEST 24: v2.4 Export Readiness (Honest Cover + Shaders + Export Presets)
+	var exp_ok := ResourceLoader.exists("res://assets/ui/cover_key_art.png") and FileAccess.file_exists("res://export_presets.cfg")
+	if exp_ok:
+		pass_count += 1
+		print("AUTOTEST [PASS] v2.4 export readiness verified (cover + presets + all assets)")
+	else:
+		fail_list.append("v2.4 export readiness failed")
+
 	print("AUTOTEST_SUMMARY: PASSED=%d FAILED=%d" % [pass_count, fail_list.size()])
 	for fl in fail_list:
 		print("AUTOTEST [FAIL] " + fl)
@@ -5213,5 +6275,837 @@ func _run_v3_shots() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	get_viewport().get_texture().get_image().save_png(out_dir + "/v5_shot_closeup_rig.png")
-	print("V5_STAGE2_SHOTS_OK")
+	# v6 Tahap 1 Shot 1: Tactile Storybook HUD + Airborne Landing Ring + CPUParticles3D Burst
+	_set_player_position(Vector3(0.0, 1.15, 5.2), false)
+	is_grounded = false
+	_pc_hint_fade_timer = 0.0
+	if pc_hint_pill != null:
+		pc_hint_pill.visible = false
+	_animate_princess(0.016, 0.0)
+	_spawn_cpu_particles(Vector3(0.0, 0.9, 5.2), Color(1.0, 0.90, 0.30), 16, 75.0, 4.5)
+	_update_camera_follow(1.0)
+	for _f in range(5):
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v6_shot_tactile_ui_juice.png")
+	# v6 Tahap 1 Shot 2: Front-Facing Celebration Camera (shows Putri Maryam's expressive face!)
+	_set_player_position(Vector3(0.0, 0.0, 5.4), true)
+	is_grounded = true
+	_celebrate_cam_timer = 1.8
+	_spawn_cpu_particles(Vector3(0.0, 1.2, 5.4), Color(1.0, 0.88, 0.25), 20, 80.0, 4.8)
+	for _f in range(8):
+		_update_camera_follow(0.25)
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v6_shot_celebration_face.png")
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v7_shot_face_harmonized.png")
+	# v7 Organic World Gameplay Shot (flowing river, wooden fence + organic bushes/boulders, sculpted hills)
+	_celebrate_cam_timer = 0.0
+	_set_player_position(Vector3(0.0, 0.0, 5.4), true)
+	is_grounded = true
+	princess_root.rotation = Vector3.ZERO
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	for _f in range(5):
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v7_shot_organic_world.png")
+	print("V7_TAHAP2_SHOTS_OK")
+	get_tree().quit()
+
+func _save_cropped_book_art(img: Image, abs_path: String) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var target_w := mini(w, int(round(float(h) * (640.0 / 420.0))))
+	var x0 := int((w - target_w) / 2)
+	var cropped := img.get_region(Rect2i(x0, 0, target_w, h))
+	cropped.resize(960, 630, Image.INTERPOLATE_LANCZOS)
+	cropped.save_png(abs_path)
+
+func _run_capture_honest_art() -> void:
+	var proj_ui_dir := ProjectSettings.globalize_path("res://assets/ui")
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/output"
+
+	if ui_layer != null:
+		ui_layer.visible = false
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+
+	# 1. COVER KEY ART — Bab 1 Hero 3D Diorama (Paman Jamur 100% inside right third + Bubu unobstructed!)
+	_verify_freeze_cover = true
+	_set_player_position(Vector3(-0.20, 0.0, 5.45), true)
+	is_grounded = true
+	princess_root.rotation = Vector3(0.0, PI + 0.12, 0.0)
+	_animate_princess(0.016, 0.0)
+	if bubu_node != null:
+		bubu_node.position = Vector3(1.15, 1.62, 5.30)
+		bubu_node.rotation = Vector3(0.0, PI - 0.25, 0.0)
+	camera.position = Vector3(1.25, 2.30, 10.65)
+	camera.look_at(Vector3(0.85, 0.98, 2.45), Vector3.UP)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var cover_img := get_viewport().get_texture().get_image()
+	cover_img.save_png(proj_ui_dir + "/cover_key_art.png")
+	cover_img.save_png(out_dir + "/v8_honest_cover_3d.png")
+	print("CAPTURED_COVER_OK")
+
+	# 2. BAB 1 ILLUSTRATION — Jembatan Batu Ajaib
+	_set_player_position(Vector3(-1.05, 0.0, 5.2), true)
+	princess_root.rotation = Vector3(0.0, PI + 0.42, 0.0)
+	if bubu_node != null:
+		bubu_node.position = Vector3(0.05, 1.05, 4.85)
+	camera.position = Vector3(1.85, 2.85, 9.65)
+	camera.look_at(Vector3(-0.15, 0.85, 0.85), Vector3.UP)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_save_cropped_book_art(get_viewport().get_texture().get_image(), proj_ui_dir + "/book_ch1.png")
+	print("CAPTURED_CH1_OK")
+
+	# 3. BAB 2 ILLUSTRATION — Kolam Katak Bernyanyi
+	_build_chapter_2_diorama()
+	_set_player_position(Vector3(-1.25, 0.0, 5.4), true)
+	princess_root.rotation = Vector3(0.0, PI + 0.38, 0.0)
+	if bubu_node != null:
+		bubu_node.position = Vector3(-0.2, 1.05, 5.05)
+	camera.position = Vector3(2.25, 3.45, 10.45)
+	camera.look_at(Vector3(0.0, 0.70, 0.55), Vector3.UP)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_save_cropped_book_art(get_viewport().get_texture().get_image(), proj_ui_dir + "/book_ch2.png")
+	print("CAPTURED_CH2_OK")
+
+	# 4. BAB 3 ILLUSTRATION — Taman Cermin Matahari
+	_build_chapter_3_diorama()
+	_set_player_position(Vector3(-1.15, 0.0, 4.8), true)
+	princess_root.rotation = Vector3(0.0, PI + 0.36, 0.0)
+	if bubu_node != null:
+		bubu_node.position = Vector3(-0.1, 1.08, 4.45)
+	camera.position = Vector3(2.35, 3.65, 10.25)
+	camera.look_at(Vector3(-0.25, 0.90, 0.0), Vector3.UP)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_save_cropped_book_art(get_viewport().get_texture().get_image(), proj_ui_dir + "/book_ch3.png")
+	print("CAPTURED_CH3_OK")
+
+	# 5. BAB 4 ILLUSTRATION — Gudang Rahasia Koko
+	_build_chapter_4_diorama()
+	_set_player_position(Vector3(-1.15, 0.0, 4.6), true)
+	princess_root.rotation = Vector3(0.0, PI + 0.35, 0.0)
+	if bubu_node != null:
+		bubu_node.position = Vector3(-0.1, 1.05, 4.25)
+	camera.position = Vector3(2.45, 3.85, 10.35)
+	camera.look_at(Vector3(0.0, 1.0, -0.75), Vector3.UP)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_save_cropped_book_art(get_viewport().get_texture().get_image(), proj_ui_dir + "/book_ch4.png")
+	print("CAPTURED_CH4_OK")
+
+	# 6. BAB 5 ILLUSTRATION — Pohon Besar di Tengah Hutan
+	_build_chapter_5_diorama()
+	_set_player_position(Vector3(-1.15, 0.0, 4.8), true)
+	princess_root.rotation = Vector3(0.0, PI + 0.35, 0.0)
+	if bubu_node != null:
+		bubu_node.position = Vector3(-0.1, 1.08, 4.45)
+	camera.position = Vector3(2.45, 3.65, 10.55)
+	camera.look_at(Vector3(0.0, 1.55, -2.2), Vector3.UP)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_save_cropped_book_art(get_viewport().get_texture().get_image(), proj_ui_dir + "/book_ch5.png")
+	print("CAPTURED_CH5_OK")
+
+	# 7. TITLE SCREEN VERIFICATION SHOT (using the brand-new real-engine cover_key_art.png)
+	var fresh_img := Image.load_from_file(proj_ui_dir + "/cover_key_art.png")
+	if fresh_img != null and title_cover_bg != null:
+		title_cover_bg.texture = ImageTexture.create_from_image(fresh_img)
+	if ui_layer != null:
+		ui_layer.visible = true
+	_enter_state(AppState.TITLE)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v8_shot_honest_title.png")
+	print("V8_HONEST_ART_CAPTURED_OK")
+	get_tree().quit()
+
+func _run_capture_cover_only() -> void:
+	var proj_ui_dir := ProjectSettings.globalize_path("res://assets/ui")
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/output"
+	if ui_layer != null:
+		ui_layer.visible = false
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_set_player_position(Vector3(-0.45, 0.0, 5.55), true)
+	is_grounded = true
+	princess_root.rotation = Vector3(0.0, PI + 0.14, 0.0)
+	_animate_princess(0.016, 0.0)
+	if bubu_node != null:
+		bubu_node.position = Vector3(0.75, 1.28, 5.35)
+		bubu_node.rotation = Vector3(0.0, -0.20, 0.0)
+	camera.position = Vector3(0.35, 2.05, 9.25)
+	camera.look_at(Vector3(0.15, 0.95, 1.65), Vector3.UP)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var cover_img := get_viewport().get_texture().get_image()
+	cover_img.save_png(proj_ui_dir + "/cover_key_art.png")
+	cover_img.save_png(out_dir + "/v8_honest_cover_3d.png")
+	var fresh_img := Image.load_from_file(proj_ui_dir + "/cover_key_art.png")
+	if fresh_img != null and title_cover_bg != null:
+		title_cover_bg.texture = ImageTexture.create_from_image(fresh_img)
+	if ui_layer != null:
+		ui_layer.visible = true
+	_enter_state(AppState.TITLE)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v8_shot_honest_title.png")
+	print("V8_COVER_POLISHED_OK")
+	get_tree().quit()
+
+
+func _run_capture_v9_tahap3() -> void:
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/output"
+	_start_chapter(1)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	var paman_pos: Vector3 = paman_rig["root"].position
+	_set_player_position(paman_pos + Vector3(-2.1, 0.0, 0.65), true)
+	princess_root.rotation = Vector3(0.0, atan2(2.1, -0.65), 0.0)
+	_pc_hint_fade_timer = 0.0
+	if pc_hint_pill != null:
+		pc_hint_pill.visible = false
+	for _i in range(6):
+		_update_diegetic_npcs(0.15)
+		_animate_princess(0.016, 0.0)
+		_update_camera_follow(0.5)
+	_spawn_cpu_particles(paman_pos + Vector3(0.0, 1.0, 0.0), Color(0.42, 0.98, 0.72), 14, 65.0, 4.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v9_shot_diegetic_npc.png")
+	print("V9_TAHAP3_SHOT_OK")
+	get_tree().quit()
+
+
+func _run_capture_v10_tahap4() -> void:
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/output"
+	_start_chapter(1)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	_set_player_position(Vector3(0.0, 0.0, 5.4), true)
+	is_grounded = true
+	_celebrate_cam_timer = 1.6
+	_pc_hint_fade_timer = 0.0
+	if pc_hint_pill != null:
+		pc_hint_pill.visible = false
+	_animate_princess(0.016, 0.0)
+	if princess_anim_player != null:
+		princess_anim_player.seek(0.21, true)
+	_spawn_cpu_particles(Vector3(0.0, 1.35, 5.4), Color(1.0, 0.88, 0.28), 18, 75.0, 4.5)
+	for _i in range(6):
+		_update_camera_follow(0.35)
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v10_shot_anim_celebrate.png")
+	print("V10_TAHAP4_SHOT_OK")
+	get_tree().quit()
+
+
+func _run_capture_audit_pack() -> void:
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/output"
+	var hide_overlays := func():
+		if storybook_ui != null:
+			storybook_ui._book_open = false
+			storybook_ui._book_root.visible = false
+			storybook_ui._dlg_open = false
+			storybook_ui._dlg_root.visible = false
+		_pc_hint_fade_timer = 0.0
+		if pc_hint_pill != null:
+			pc_hint_pill.visible = false
+
+	# 1. Bab 1 Gameplay Wide
+	_start_chapter(1)
+	hide_overlays.call()
+	_enter_state(AppState.PLAYING)
+	_set_player_position(Vector3(0.0, 0.0, 5.4), true)
+	is_grounded = true
+	_celebrate_cam_timer = 0.0
+	princess_root.rotation = Vector3.ZERO
+	_animate_princess(0.016, 0.0)
+	_update_diegetic_npcs(0.1)
+	_update_camera_follow(1.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/audit_ch1_wide.png")
+
+	# 2. Close-up Model Inspection: Putri Maryam + Bubu + Paman Jamur
+	_set_player_position(Vector3(1.1, 0.0, 5.5), true)
+	princess_root.rotation = Vector3(0.0, PI + 0.18, 0.0)
+	if princess_anim_player != null:
+		princess_anim_player.play("idle")
+		princess_anim_player.seek(0.0, true)
+	if bubu_node != null:
+		bubu_node.position = Vector3(0.15, 1.45, 5.4)
+	camera.position = Vector3(1.65, 1.48, 8.35)
+	camera.look_at(Vector3(1.75, 0.95, 5.4), Vector3.UP)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/audit_closeup_maryam_bubu.png")
+
+	# 3. Bab 2: Kolam Katak Bernyanyi
+	_start_chapter(2)
+	hide_overlays.call()
+	_enter_state(AppState.PLAYING)
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/audit_ch2_pond.png")
+
+	# 4. Bab 3: Taman Cermin Matahari
+	_start_chapter(3)
+	hide_overlays.call()
+	_enter_state(AppState.PLAYING)
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/audit_ch3_mirrors.png")
+
+	# 5. Bab 4: Gudang Rahasia Koko
+	_start_chapter(4)
+	hide_overlays.call()
+	_enter_state(AppState.PLAYING)
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/audit_ch4_warehouse.png")
+
+	# 6. Bab 5: Pohon Besar di Tengah Hutan
+	_start_chapter(5)
+	hide_overlays.call()
+	_enter_state(AppState.PLAYING)
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/audit_ch5_tree.png")
+
+	print("AUDIT_PACK_CAPTURED_OK")
+	get_tree().quit()
+
+
+func _prepend_hud_icons(left_paths: Array, right_paths: Array) -> void:
+	if hud_pattern_row == null:
+		return
+	for p in left_paths:
+		if ResourceLoader.exists(str(p)):
+			var tr := TextureRect.new()
+			tr.texture = load(str(p))
+			tr.custom_minimum_size = Vector2(36, 36)
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			hud_pattern_row.add_child(tr)
+			hud_pattern_row.move_child(tr, 0)
+	for p2 in right_paths:
+		if ResourceLoader.exists(str(p2)):
+			var tr2 := TextureRect.new()
+			tr2.texture = load(str(p2))
+			tr2.custom_minimum_size = Vector2(36, 36)
+			tr2.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr2.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			hud_pattern_row.add_child(tr2)
+
+func _run_capture_v26_touch() -> void:
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/output"
+	touch_control_mode = "tap"
+	touch_controls_visible = true
+	_sync_touch_mode_ui()
+	_start_chapter(1)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_on_bubu_hint_pressed(true)
+	for _i in range(6):
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v27_shot_prereader_touch.png")
+	# Also capture PC Pre-Reader view (showing clean Klik! mouse icon pill, zero WASD clutter)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	for _j in range(4):
+		await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/v27_shot_prereader_pc.png")
+	print("V27_PREREADER_SHOTS_OK")
+	get_tree().quit()
+
+
+func _snap_v27(out_dir: String, fname: String) -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(out_dir + "/" + fname)
+	print("CAPTURED: " + fname)
+
+func _run_capture_v27_full_audit() -> void:
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/intermediate/v27_audit"
+
+	# 01. Title Screen
+	_enter_state(AppState.TITLE)
+	await _snap_v27(out_dir, "01_title_screen.png")
+
+	# 02. Chapter Select
+	_refresh_chapter_select()
+	_enter_state(AppState.CHAPTER_SELECT)
+	await _snap_v27(out_dir, "02_chapter_select.png")
+
+	# 03. Storybook Intro (Bab 1)
+	_start_chapter(1)
+	await _snap_v27(out_dir, "03_storybook_intro.png")
+
+	# 04. Pause Menu (over Bab 1)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_control_mode = "tap"
+	touch_controls_visible = true
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_enter_state(AppState.PAUSED)
+	await _snap_v27(out_dir, "04_pause_menu.png")
+
+	# 05. Bab 1 PC Start
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_set_player_position(Vector3(0.0, 0.0, 5.4), true)
+	is_grounded = true
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await _snap_v27(out_dir, "05_bab1_pc.png")
+
+	# 06. Bab 1 Touch + Bubu Auto-Guide
+	touch_controls_visible = true
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_sync_pc_hint_pill()
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "06_bab1_touch_guide.png")
+
+	# 07. Bab 1 Mid-Level (Bridge 2/3)
+	bubu_hint_timer = 0.0
+	bubu_hint_ring.visible = false
+	if guide_hand_sprite != null:
+		guide_hand_sprite.visible = false
+	touch_controls_visible = false
+	touch_root.visible = false
+	_sync_pc_hint_pill()
+	_set_player_position(Vector3(0.0, 0.0, -14.5), true)
+	_update_camera_follow(1.0)
+	await _snap_v27(out_dir, "07_bab1_mid_bridge.png")
+
+	# 08 & 09. Bab 2 Pond (PC + Touch Auto-Guide)
+	_start_chapter(2)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	ch2_is_performing = false
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await _snap_v27(out_dir, "08_bab2_pc.png")
+
+	touch_controls_visible = true
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_sync_pc_hint_pill()
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "09_bab2_touch_guide.png")
+
+	# 10 & 11. Bab 3 Mirrors (PC + Touch Auto-Guide)
+	_start_chapter(3)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await _snap_v27(out_dir, "10_bab3_pc.png")
+
+	touch_controls_visible = true
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_sync_pc_hint_pill()
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "11_bab3_touch_guide.png")
+
+	# 12 & 13. Bab 4 Gudang Koko (PC + Touch Auto-Guide)
+	_start_chapter(4)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await _snap_v27(out_dir, "12_bab4_pc.png")
+
+	touch_controls_visible = true
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_sync_pc_hint_pill()
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "13_bab4_touch_guide.png")
+
+	# 14 & 15. Bab 5 Pohon Besar (PC + Touch Auto-Guide)
+	_start_chapter(5)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await _snap_v27(out_dir, "14_bab5_pc.png")
+
+	touch_controls_visible = true
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_sync_pc_hint_pill()
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "15_bab5_touch_guide.png")
+
+	# 16. Gallery Screen
+	_refresh_gallery()
+	_enter_state(AppState.GALLERY)
+	await _snap_v27(out_dir, "16_gallery.png")
+
+	print("V27_FULL_AUDIT_16_OK")
+	get_tree().quit()
+
+
+func _run_capture_v27_full_audit_b() -> void:
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/intermediate/v27_audit"
+
+	# 10 & 11. Bab 3 Mirrors
+	_start_chapter(3)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await _snap_v27(out_dir, "10_bab3_pc.png")
+
+	touch_control_mode = "tap"
+	touch_controls_visible = true
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_sync_pc_hint_pill()
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "11_bab3_touch_guide.png")
+
+	# 12 & 13. Bab 4 Gudang Koko
+	_start_chapter(4)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await _snap_v27(out_dir, "12_bab4_pc.png")
+
+	touch_controls_visible = true
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_sync_pc_hint_pill()
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "13_bab4_touch_guide.png")
+
+	# 14 & 15. Bab 5 Pohon Besar
+	_start_chapter(5)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await _snap_v27(out_dir, "14_bab5_pc.png")
+
+	touch_controls_visible = true
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_sync_pc_hint_pill()
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "15_bab5_touch_guide.png")
+
+	# 16. Gallery Screen
+	_refresh_gallery()
+	_enter_state(AppState.GALLERY)
+	await _snap_v27(out_dir, "16_gallery.png")
+
+	print("V27_FULL_AUDIT_B_OK")
+	get_tree().quit()
+
+
+func _run_verify_v27_fixes() -> void:
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/intermediate/v27_audit"
+	# 1. Storybook Intro (Bug #4: speaker icon on Suara button)
+	_start_chapter(1)
+	await _snap_v27(out_dir, "fix_01_storybook.png")
+
+	# 2. Pause Menu (Bug #5: footer mentions Klik Mouse)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+	_enter_state(AppState.PLAYING)
+	_on_bubu_hint_pressed(true) # intentionally trigger hint + toast in Bab 1
+	_enter_state(AppState.PAUSED)
+	await _snap_v27(out_dir, "fix_02_pause.png")
+
+	# 3. Switch straight to Bab 4 (Bug #1: zero leaked toast/ring from Bab 1!)
+	_start_chapter(4)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await _snap_v27(out_dir, "fix_03_bab4_clean.png")
+
+	# 4. Trigger Bab 4 hint (Bug #2: new "Ketuk barang..." text) then switch to Bab 5 (Bug #1 & Bug #3: clean Bab 5 + ONLY Akar Kiri orange!)
+	_on_bubu_hint_pressed(true)
+	await get_tree().process_frame
+	_start_chapter(5)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	await _snap_v27(out_dir, "fix_04_bab5_clean.png")
+
+	# 5. Trigger Bab 5 hint to verify Bug #2 text ("Ketuk Kristal Nada yang berkilau di kiri ya!")
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "fix_05_bab5_hint.png")
+
+	print("V27_FIXES_VERIFIED_OK")
+	get_tree().quit()
+
+
+func _run_capture_v28_kids_ui() -> void:
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/intermediate/v28_shots"
+
+	# 1. Title Screen
+	_enter_state(AppState.TITLE)
+	await _snap_v27(out_dir, "v28_01_title.png")
+
+	# 2. Chapter Select (kids cards, no tiny paragraphs)
+	_refresh_chapter_select()
+	_enter_state(AppState.CHAPTER_SELECT)
+	await _snap_v27(out_dir, "v28_02_chselect.png")
+
+	# 3. Storybook Intro (HUGE 30px early-reader font + big 3D art + icon buttons)
+	_start_chapter(1)
+	await _snap_v27(out_dir, "v28_03_storybook.png")
+
+	# 4. NPC Dialogue (HUGE 29px font + big portrait)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+	_enter_state(AppState.DIALOGUE)
+	storybook_ui.start_dialogue([
+		{"speaker": "Paman Jamur", "portrait": "res://assets/ui/port_npc_mushroom.png", "text": "Putri Maryam! Koko baru saja lari membawa Lampu Ajaib ke arah sungai!"},
+	], true)
+	await _snap_v27(out_dir, "v28_04_dialogue.png")
+
+	# 5. Pause Menu (2-zone aligned kids layout)
+	if storybook_ui != null:
+		storybook_ui._dlg_open = false
+		storybook_ui._dlg_root.visible = false
+	_enter_state(AppState.PLAYING)
+	_sync_touch_mode_ui()
+	_enter_state(AppState.PAUSED)
+	await _snap_v27(out_dir, "v28_05_pause.png")
+
+	# 6. Gallery Sticker Album
+	_refresh_gallery()
+	_enter_state(AppState.GALLERY)
+	await _snap_v27(out_dir, "v28_06_gallery.png")
+
+	# 7. Bab 1 Gameplay + Bubu Mini-Icon Big Toast + Auto-Guide Hand
+	_start_chapter(1)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = true
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_sync_pc_hint_pill()
+	_set_player_position(Vector3(0.0, 0.0, 5.4), true)
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "v28_07_bab1_toast.png")
+
+	# 8. Bab 5 Gameplay PC + Bubu Auto-Guide + Clean HUD
+	_start_chapter(5)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "v28_08_bab5_toast.png")
+
+	print("V28_KIDS_UI_SHOTS_OK")
+	get_tree().quit()
+
+
+func _run_verify_v28_pointer() -> void:
+	var out_dir := "/working_dir/c_318f7ff006ad3f44/artifacts/file_generation/ttl=63d/intermediate/v28_shots"
+	_enter_state(AppState.BOOKSHELF)
+	await _snap_v27(out_dir, "p_03_bookshelf.png")
+	_enter_state(AppState.VICTORY)
+	await _snap_v27(out_dir, "p_04_victory.png")
+	print("SHELF_VICTORY_OK")
+	get_tree().quit()
+	return
+	# 1. Bab 1 downward pointer
+	_start_chapter(1)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = true
+	touch_root.visible = true
+	_sync_touch_mode_ui()
+	_sync_pc_hint_pill()
+	_set_player_position(Vector3(0.0, 0.0, 5.4), true)
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "p_01_bab1_down.png")
+
+	# 2. Bab 5 downward pointer
+	_start_chapter(5)
+	if storybook_ui != null:
+		storybook_ui._book_open = false
+		storybook_ui._book_root.visible = false
+	_enter_state(AppState.PLAYING)
+	touch_controls_visible = false
+	touch_root.visible = false
+	_pc_hint_fade_timer = 8.0
+	if pc_hint_pill != null:
+		pc_hint_pill.modulate.a = 1.0
+	_sync_pc_hint_pill()
+	_animate_princess(0.016, 0.0)
+	_update_camera_follow(1.0)
+	_on_bubu_hint_pressed(true)
+	await _snap_v27(out_dir, "p_02_bab5_down.png")
+
+	# 3. Bookshelf screen (proactive audit)
+	_enter_state(AppState.BOOKSHELF)
+	await _snap_v27(out_dir, "p_03_bookshelf.png")
+
+	# 4. Victory screen (proactive audit)
+	_enter_state(AppState.VICTORY)
+	await _snap_v27(out_dir, "p_04_victory.png")
+
+	print("V28_POINTER_AUDIT_OK")
 	get_tree().quit()

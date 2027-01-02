@@ -28,10 +28,10 @@ func setup(p_icon_path: String, p_bg: Color, p_diameter: float, p_label: String 
 		_label_node.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_label_node.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		_label_node.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_label_node.add_theme_font_size_override("font_size", 16)
+		_label_node.add_theme_font_size_override("font_size", 21)
 		_label_node.add_theme_color_override("font_color", Color.WHITE)
 		_label_node.add_theme_color_override("font_outline_color", Color(0.10, 0.08, 0.14, 0.92))
-		_label_node.add_theme_constant_override("outline_size", 5)
+		_label_node.add_theme_constant_override("outline_size", 6)
 		add_child(_label_node)
 	_label_node.text = label_text
 	_label_node.visible = (label_text != "")

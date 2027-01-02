@@ -36,6 +36,29 @@ static func make_toon_mat(color: Color, roughness: float = 0.58, metallic: float
 	sm.set_shader_parameter("emission_energy", emission_energy)
 	return sm
 
+static func make_toon_mat_textured(tex_path: String, tint: Color = Color(1.06, 1.01, 0.96), roughness: float = 0.68, rim_strength: float = 0.30) -> Material:
+	var sh := load_shader("res://assets/shaders/storybook_toon.gdshader")
+	var tex := load_tex(tex_path)
+	if sh == null or tex == null:
+		var m := StandardMaterial3D.new()
+		m.roughness = roughness
+		m.albedo_color = tint
+		if tex != null:
+			m.albedo_texture = tex
+		return m
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("albedo_color", tint)
+	sm.set_shader_parameter("albedo_tex", tex)
+	sm.set_shader_parameter("use_texture", true)
+	sm.set_shader_parameter("shadow_tint", Color(0.76, 0.68, 0.72, 1.0))
+	sm.set_shader_parameter("rim_color", Color(1.0, 0.94, 0.84, 1.0))
+	sm.set_shader_parameter("rim_strength", rim_strength)
+	sm.set_shader_parameter("rim_power", 2.8)
+	sm.set_shader_parameter("roughness_val", roughness)
+	sm.set_shader_parameter("metallic_val", 0.0)
+	return sm
+
 static func make_water_mat(shallow: Color = Color(0.24, 0.76, 0.92), deep: Color = Color(0.11, 0.48, 0.74)) -> Material:
 	var sh := load_shader("res://assets/shaders/storybook_water.gdshader")
 	if sh == null:
@@ -119,6 +142,22 @@ static func _find_first_mesh(node: Node) -> Mesh:
 	return null
 
 # Use DIFFUSE_BURLEY (default) instead of DIFFUSE_LAMBERT_WRAP so gl_compatibility doesn't bleach surfaces!
+static func make_tex_mat(albedo_path: String, normal_path: String = "", tint: Color = Color.WHITE, uv_scale: Vector3 = Vector3.ONE, roughness: float = 0.85) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = tint
+	mat.roughness = roughness
+	mat.uv1_scale = uv_scale
+	var atex := load_tex(albedo_path)
+	if atex != null:
+		mat.albedo_texture = atex
+	if normal_path != "":
+		var ntex := load_tex(normal_path)
+		if ntex != null:
+			mat.normal_enabled = true
+			mat.normal_texture = ntex
+			mat.normal_scale = 0.55
+	return mat
+
 static func make_mat(color: Color, roughness: float = 0.72, metallic: float = 0.0, emission: Color = Color.BLACK, emission_energy: float = 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = color
@@ -203,7 +242,7 @@ static func build_princess(outfit: Dictionary) -> Dictionary:
 	var mat_dress := make_toon_mat(dress_col, 0.54, 0.04, Color.BLACK, 0.0, 0.50)
 	var mat_trim := make_toon_mat(trim_col, 0.30, 0.45, trim_col, 0.12, 0.55)
 	var mat_cloak := make_toon_mat(cloak_col, 0.62, 0.02, Color.BLACK, 0.0, 0.46)
-	var mat_hair := make_toon_mat(hair_col, 0.50, 0.04, Color.BLACK, 0.0, 0.44)
+	var mat_hair := make_toon_mat(hair_col, 0.94, 0.0, Color.BLACK, 0.0, 0.16)
 	var mat_skin := make_toon_mat(Color(0.96, 0.80, 0.68), 0.68, 0.0, Color.BLACK, 0.0, 0.32)
 	var mat_shoe := make_toon_mat(dress_col.darkened(0.28), 0.38, 0.14, Color.BLACK, 0.0, 0.42)
 	var mat_sock := make_toon_mat(Color(0.98, 0.96, 0.94), 0.65, 0.0, Color.BLACK, 0.0, 0.30)
@@ -269,41 +308,45 @@ static func build_princess(outfit: Dictionary) -> Dictionary:
 	head_mesh.height = 0.56
 	head_mesh.radial_segments = 32
 	head_mesh.rings = 20
-	var mat_face := StandardMaterial3D.new()
-	mat_face.roughness = 0.74
-	mat_face.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
-	var face_tex := load_tex("res://assets/textures/princess_face.png")
-	if face_tex != null:
-		mat_face.albedo_texture = face_tex
+	var mat_face := make_toon_mat_textured("res://assets/textures/princess_face.png", Color(1.12, 1.04, 0.96), 0.68, 0.32)
+	var head_mi := _add_mesh(head_pivot, head_mesh, mat_face, Vector3.ZERO, Vector3(0.0, 0.0, 0.0))
+	head_mi.name = "PrincessHeadFace"
+
+	# Sculpted Storybook Hair Cap & Parted Sweeping Bangs (zero floating meatball spheres!)
+	var hair_glb := load_glb_mesh("res://assets/models/princess_hair_bangs.glb")
+	if hair_glb != null:
+		_add_mesh(head_pivot, hair_glb, mat_hair, Vector3.ZERO)
 	else:
-		mat_face.albedo_color = Color(0.96, 0.80, 0.68)
-	_add_mesh(head_pivot, head_mesh, mat_face, Vector3.ZERO, Vector3(0.0, 0.0, 0.0))
+		var hair_back := SphereMesh.new()
+		hair_back.radius = 0.305
+		hair_back.height = 0.58
+		_add_mesh(head_pivot, hair_back, mat_hair, Vector3(0.0, 0.04, 0.06))
 
-	# Hair Back & Bangs
-	var hair_back := SphereMesh.new()
-	hair_back.radius = 0.305
-	hair_back.height = 0.58
-	_add_mesh(head_pivot, hair_back, mat_hair, Vector3(0.0, 0.04, 0.06))
-
-	var bang := make_sphere(0.12)
-	_add_mesh(head_pivot, bang, mat_hair, Vector3(-0.14, 0.20, -0.17), Vector3.ZERO, Vector3(1.1, 0.75, 0.8))
-	_add_mesh(head_pivot, bang, mat_hair, Vector3(0.14, 0.20, -0.17), Vector3.ZERO, Vector3(1.1, 0.75, 0.8))
-
-	# Articulated Twin-Tails with Golden Ribbons
+	# Articulated Drooping Twin-Tails with Golden Ribbons (hanging naturally downward!)
+	var tail_glb := load_glb_mesh("res://assets/models/princess_pigtail.glb")
 	var left_tail_pivot := Node3D.new()
-	left_tail_pivot.position = Vector3(-0.27, 0.08, 0.10)
+	left_tail_pivot.position = Vector3(-0.26, 0.04, 0.08)
 	head_pivot.add_child(left_tail_pivot)
-	var tail_cap := CapsuleMesh.new()
-	tail_cap.radius = 0.095
-	tail_cap.height = 0.40
-	_add_mesh(left_tail_pivot, tail_cap, mat_hair, Vector3(-0.04, -0.18, 0.04), Vector3(0.16, 0.0, 0.24))
-	_add_mesh(left_tail_pivot, bow_sph, mat_trim, Vector3(-0.02, 0.02, 0.0), Vector3.ZERO, Vector3(0.65, 0.65, 0.65))
+	if tail_glb != null:
+		_add_mesh(left_tail_pivot, tail_glb, mat_hair, Vector3.ZERO, Vector3(0.10, 0.0, -0.16), Vector3(1.0, 1.0, 1.0))
+	else:
+		var tail_cap := CapsuleMesh.new()
+		tail_cap.radius = 0.095
+		tail_cap.height = 0.40
+		_add_mesh(left_tail_pivot, tail_cap, mat_hair, Vector3(-0.04, -0.20, 0.04))
+	_add_mesh(left_tail_pivot, bow_sph, mat_trim, Vector3(-0.01, 0.01, 0.0), Vector3.ZERO, Vector3(0.62, 0.62, 0.62))
 
 	var right_tail_pivot := Node3D.new()
-	right_tail_pivot.position = Vector3(0.27, 0.08, 0.10)
+	right_tail_pivot.position = Vector3(0.26, 0.04, 0.08)
 	head_pivot.add_child(right_tail_pivot)
-	_add_mesh(right_tail_pivot, tail_cap, mat_hair, Vector3(0.04, -0.18, 0.04), Vector3(0.16, 0.0, -0.24))
-	_add_mesh(right_tail_pivot, bow_sph, mat_trim, Vector3(0.02, 0.02, 0.0), Vector3.ZERO, Vector3(0.65, 0.65, 0.65))
+	if tail_glb != null:
+		_add_mesh(right_tail_pivot, tail_glb, mat_hair, Vector3.ZERO, Vector3(0.10, 0.0, 0.16), Vector3(1.0, 1.0, 1.0))
+	else:
+		var tail_cap2 := CapsuleMesh.new()
+		tail_cap2.radius = 0.095
+		tail_cap2.height = 0.40
+		_add_mesh(right_tail_pivot, tail_cap2, mat_hair, Vector3(0.04, -0.20, 0.04))
+	_add_mesh(right_tail_pivot, bow_sph, mat_trim, Vector3(0.01, 0.01, 0.0), Vector3.ZERO, Vector3(0.62, 0.62, 0.62))
 
 	# Golden Royal Crown
 	var crown_group := Node3D.new()
@@ -478,11 +521,35 @@ static func build_friend_npc(hat_color: Color) -> Dictionary:
 		var dome := make_sphere(0.58)
 		_add_mesh(root, dome, cap_mat, Vector3(0.0, 1.05, 0.0), Vector3.ZERO, Vector3(1.0, 0.55, 1.0))
 
-	# Eyes
+	# Cream toadstool spots on hat cap
+	var mat_spot := make_mat(Color(0.99, 0.96, 0.88), 0.72)
+	var spot_m := make_sphere(0.095, 10, 8)
+	for sp in [Vector3(0.0, 1.38, 0.28), Vector3(-0.34, 1.24, 0.16), Vector3(0.34, 1.24, 0.16), Vector3(-0.24, 1.28, -0.24), Vector3(0.24, 1.28, -0.24)]:
+		_add_mesh(root, spot_m, mat_spot, sp, Vector3.ZERO, Vector3(1.0, 0.55, 1.0))
+
+	# Cozy green gardener scarf & cute rounded arms
+	var scarf := TorusMesh.new()
+	scarf.inner_radius = 0.26
+	scarf.outer_radius = 0.36
+	_add_mesh(root, scarf, make_mat(Color(0.22, 0.68, 0.34), 0.76), Vector3(0.0, 0.52, 0.0))
+	var arm_m := make_sphere(0.11, 10, 8)
+	var mat_stem := make_mat(Color(0.95, 0.88, 0.74), 0.80)
+	_add_mesh(root, arm_m, mat_stem, Vector3(-0.34, 0.44, 0.06), Vector3.ZERO, Vector3(1.1, 0.85, 0.9))
+	_add_mesh(root, arm_m, mat_stem, Vector3(0.34, 0.44, 0.06), Vector3.ZERO, Vector3(1.1, 0.85, 0.9))
+
+	# Friendly eyes with catchlights, rosy cheeks, and warm smile
 	var eye := make_sphere(0.055)
 	var mat_e := make_mat(Color(0.10, 0.08, 0.08), 0.2)
-	_add_mesh(root, eye, mat_e, Vector3(-0.12, 0.72, 0.28))
-	_add_mesh(root, eye, mat_e, Vector3(0.12, 0.72, 0.28))
+	var mat_w := make_mat(Color(1.0, 1.0, 1.0), 0.1)
+	var mat_blush := make_mat(Color(0.96, 0.58, 0.62), 0.75)
+	for side in [-1.0, 1.0]:
+		_add_mesh(root, eye, mat_e, Vector3(side * 0.115, 0.74, 0.285))
+		_add_mesh(root, make_sphere(0.02, 8, 6), mat_w, Vector3(side * 0.115 + 0.015, 0.76, 0.332))
+		_add_mesh(root, make_sphere(0.045, 8, 6), mat_blush, Vector3(side * 0.185, 0.67, 0.255), Vector3.ZERO, Vector3(1.2, 0.7, 0.5))
+	var smile := TorusMesh.new()
+	smile.inner_radius = 0.032
+	smile.outer_radius = 0.046
+	_add_mesh(root, smile, mat_e, Vector3(0.0, 0.66, 0.295), Vector3(PI * 0.5, 0.0, 0.0), Vector3(1.1, 0.6, 0.5))
 
 	# Contact shadow
 	var sh := make_blob_shadow(1.25)
@@ -493,8 +560,8 @@ static func build_friend_npc(hat_color: Color) -> Dictionary:
 	var bubble := Sprite3D.new()
 	bubble.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	bubble.pixel_size = 0.0085
-	bubble.position = Vector3(0.0, 2.05, 0.0)
+	bubble.pixel_size = 0.0056
+	bubble.position = Vector3(0.0, 1.82, 0.0)
 	var btex := load_tex("res://assets/ui/ico_quest_bang.png")
 	if btex != null:
 		bubble.texture = btex
@@ -597,12 +664,17 @@ static func build_tree(theme: String) -> Node3D:
 	elif theme == "castle":
 		leaf_col = Color(0.72, 0.32, 0.24)
 
-	var mat_leaf := make_mat(leaf_col, 0.86, 0.0)
-	var s1 := make_sphere(1.35)
-	_add_mesh(root, s1, mat_leaf, Vector3(0.0, 3.2, 0.0))
-	var s2 := make_sphere(0.96)
-	_add_mesh(root, s2, make_mat(leaf_col.lightened(0.10), 0.86), Vector3(0.70, 2.85, 0.38))
-	_add_mesh(root, s2, make_mat(leaf_col.darkened(0.10), 0.86), Vector3(-0.68, 2.90, -0.35))
+	var mat_leaf := make_toon_mat(leaf_col, 0.84, 0.0, Color.BLACK, 0.0, 0.26)
+	var pine_m := load_glb_mesh("res://assets/models/storybook_pine.glb")
+	var bush_m := load_glb_mesh("res://assets/models/organic_bush.glb")
+	if pine_m != null and (theme == "forest" or theme == "crystal"):
+		_add_mesh(root, pine_m, mat_leaf, Vector3(0.0, 0.15, 0.0))
+	elif bush_m != null:
+		_add_mesh(root, bush_m, mat_leaf, Vector3(0.0, 2.35, 0.0), Vector3.ZERO, Vector3(1.95, 1.85, 1.95))
+		_add_mesh(root, bush_m, make_toon_mat(leaf_col.lightened(0.12), 0.84, 0.0, Color.BLACK, 0.0, 0.28), Vector3(0.55, 2.65, 0.25), Vector3(0.0, 1.4, 0.0), Vector3(1.25, 1.25, 1.25))
+	else:
+		var s1 := make_sphere(1.35)
+		_add_mesh(root, s1, mat_leaf, Vector3(0.0, 3.2, 0.0))
 	return root
 
 static func build_portal_gate() -> Node3D:
@@ -628,28 +700,32 @@ static func build_portal_gate() -> Node3D:
 
 # Surrounding rolling hills skirt so there are NEVER flat floating world edges!
 static func build_perimeter_hills(parent: Node3D, hill_color: Color, theme: String) -> void:
-	var mat_hill := make_mat(hill_color, 0.92)
-	var mat_hill2 := make_mat(hill_color.darkened(0.14), 0.92)
-	var hill_sph := make_sphere(1.0)
+	var mat_hill := make_toon_mat(hill_color, 0.90, 0.0, Color.BLACK, 0.0, 0.18)
+	var mat_hill2 := make_toon_mat(hill_color.darkened(0.12), 0.90, 0.0, Color.BLACK, 0.0, 0.16)
+	var mat_hill_warm := make_toon_mat(hill_color.lightened(0.10), 0.90, 0.0, Color.BLACK, 0.0, 0.20)
+	var hill_mesh := load_glb_mesh("res://assets/models/storybook_hill.glb")
+	if hill_mesh == null:
+		hill_mesh = make_sphere(1.0)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 404
-	# Left & Right lush hill ridges + background mountain dome behind gate
-	for z_step in range(-64, 16, 10):
+	# Organic rolling sculpted hill ridges framing the valley (zero identical domes!)
+	for z_step in range(-64, 16, 11):
 		for side in [-1.0, 1.0]:
+			var h_mat := mat_hill if (int(z_step) % 22 == 0) else (mat_hill_warm if side > 0.0 else mat_hill2)
 			var h := _add_mesh(
-				parent, hill_sph, mat_hill if (int(z_step) % 20 == 0) else mat_hill2,
-				Vector3(side * rng.randf_range(24.0, 30.0), -1.8, float(z_step)),
-				Vector3.ZERO,
-				Vector3(rng.randf_range(11.0, 15.0), rng.randf_range(5.5, 9.5), rng.randf_range(10.0, 14.0))
+				parent, hill_mesh, h_mat,
+				Vector3(side * rng.randf_range(23.5, 30.5), -1.6, float(z_step) + rng.randf_range(-2.0, 2.0)),
+				Vector3(0.0, rng.randf_range(0.0, TAU), 0.0),
+				Vector3(rng.randf_range(9.5, 14.5), rng.randf_range(5.2, 10.8), rng.randf_range(9.0, 13.5))
 			)
 			h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# Back hills behind the portal gate
-	for x_step in range(-28, 32, 12):
+	# Layered organic distant hills behind the portal gate
+	for x_step in range(-30, 34, 13):
 		var bh := _add_mesh(
-			parent, hill_sph, mat_hill2,
-			Vector3(float(x_step), -2.0, -64.0),
-			Vector3.ZERO,
-			Vector3(14.0, rng.randf_range(7.0, 11.5), 12.0)
+			parent, hill_mesh, mat_hill2 if (int(x_step) % 2 == 0) else mat_hill_warm,
+			Vector3(float(x_step) + rng.randf_range(-2.5, 2.5), -1.8, -64.0 + rng.randf_range(-3.0, 3.0)),
+			Vector3(0.0, rng.randf_range(0.0, TAU), 0.0),
+			Vector3(rng.randf_range(11.0, 16.0), rng.randf_range(6.8, 12.8), rng.randf_range(10.0, 14.0))
 		)
 		bh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Extra dense perimeter trees along both edges
@@ -965,22 +1041,26 @@ static func build_wooden_gate() -> Dictionary:
 	_add_mesh(root, make_sphere(0.22), mat_gold, Vector3(-2.5, 2.55, 0.0))
 	_add_mesh(root, make_sphere(0.22), mat_gold, Vector3(2.5, 2.55, 0.0))
 
-	# Butterfly-split swinging wooden doors (pivot from left & right posts)
+	# Butterfly-split swinging wooden doors with clean non-overlapping center seam & gold latch posts
 	var left_door := Node3D.new()
 	left_door.position = Vector3(-2.35, 0.0, 0.0)
 	root.add_child(left_door)
 	var panel := BoxMesh.new()
-	panel.size = Vector3(2.25, 1.25, 0.18)
-	_add_mesh(left_door, panel, mat_wood, Vector3(1.12, 0.78, 0.0))
+	panel.size = Vector3(2.22, 1.25, 0.18)
+	_add_mesh(left_door, panel, mat_wood, Vector3(1.11, 0.78, 0.0))
 	var trim := BoxMesh.new()
-	trim.size = Vector3(2.25, 0.22, 0.22)
-	_add_mesh(left_door, trim, mat_gold, Vector3(1.12, 1.25, 0.0))
+	trim.size = Vector3(2.20, 0.20, 0.23)
+	_add_mesh(left_door, trim, mat_gold, Vector3(1.11, 1.28, 0.0))
+	var latch := BoxMesh.new()
+	latch.size = Vector3(0.12, 1.30, 0.24)
+	_add_mesh(left_door, latch, mat_gold, Vector3(2.16, 0.78, 0.0))
 
 	var right_door := Node3D.new()
 	right_door.position = Vector3(2.35, 0.0, 0.0)
 	root.add_child(right_door)
-	_add_mesh(right_door, panel, mat_wood, Vector3(-1.12, 0.78, 0.0))
-	_add_mesh(right_door, trim, mat_gold, Vector3(-1.12, 1.25, 0.0))
+	_add_mesh(right_door, panel, mat_wood, Vector3(-1.11, 0.78, 0.0))
+	_add_mesh(right_door, trim, mat_gold, Vector3(-1.11, 1.28, 0.0))
+	_add_mesh(right_door, latch, mat_gold, Vector3(-2.16, 0.78, 0.0))
 
 	return {"root": root, "left_door": left_door, "right_door": right_door}
 
@@ -1027,31 +1107,34 @@ static func build_forest_gate_with_slots() -> Dictionary:
 
 static func build_hedge_fence_segment(length: float) -> Node3D:
 	var root := Node3D.new()
-	var mat_hedge1 := make_mat(Color(0.18, 0.56, 0.24), 0.88)
-	var mat_hedge2 := make_mat(Color(0.24, 0.64, 0.28), 0.86)
-	var mat_wood := make_mat(Color(0.48, 0.30, 0.16), 0.88)
-	var mat_flower := make_mat(Color(0.98, 0.78, 0.26), 0.55)
+	var mat_hedge1 := make_toon_mat(Color(0.20, 0.58, 0.24), 0.86, 0.0, Color.BLACK, 0.0, 0.26)
+	var mat_hedge2 := make_toon_mat(Color(0.28, 0.66, 0.28), 0.84, 0.0, Color.BLACK, 0.0, 0.28)
+	var mat_wood := make_toon_mat(Color(0.54, 0.34, 0.18), 0.84, 0.0, Color.BLACK, 0.0, 0.24)
+	var mat_rock := make_toon_mat(Color(0.62, 0.60, 0.56), 0.88, 0.0, Color.BLACK, 0.0, 0.22)
+	var flower_cols := [Color(1.0, 0.80, 0.24), Color(0.98, 0.46, 0.58), Color(0.56, 0.78, 1.0)]
 
-	# Low wooden garden rail
+	# Charming Dual-Rail Wooden Storybook Garden Fence (matches diorama cover!)
 	var rail := BoxMesh.new()
-	rail.size = Vector3(0.18, 0.18, length)
-	_add_mesh(root, rail, mat_wood, Vector3(0.0, 0.45, 0.0))
+	rail.size = Vector3(0.14, 0.14, length)
+	_add_mesh(root, rail, mat_wood, Vector3(0.0, 0.42, 0.0))
+	_add_mesh(root, rail, mat_wood, Vector3(0.0, 0.82, 0.0))
 
-	# Lush overlapping rounded bush puffs along the length
-	var steps := maxi(3, int(round(length / 1.45)))
-	var puff := make_sphere(0.76, 14, 10)
-	var post := CylinderMesh.new()
-	post.top_radius = 0.10
-	post.bottom_radius = 0.12
-	post.height = 1.15
+	var post := BoxMesh.new()
+	post.size = Vector3(0.20, 1.12, 0.20)
+	var bush_m := load_glb_mesh("res://assets/models/organic_bush.glb")
+	var rock_m := load_glb_mesh("res://assets/models/river_boulder.glb")
+	var steps := maxi(3, int(round(length / 1.75)))
 	for i in range(steps):
 		var t := (float(i) + 0.5) / float(steps) - 0.5
-		var zp := t * (length - 0.8)
-		var sc := Vector3(0.92, 0.95 + float(i % 2) * 0.22, 1.05)
-		_add_mesh(root, puff, mat_hedge1 if (i % 2 == 0) else mat_hedge2, Vector3(0.0, 0.68, zp), Vector3.ZERO, sc)
-		if i % 2 == 0:
-			_add_mesh(root, post, mat_wood, Vector3(0.0, 0.58, zp))
-			_add_mesh(root, make_sphere(0.14, 10, 8), mat_flower, Vector3(0.55, 0.96, zp))
+		var zp := t * (length - 0.6)
+		_add_mesh(root, post, mat_wood, Vector3(0.0, 0.56, zp), Vector3(0.0, 0.0, 0.03 * (-1.0 if i % 2 == 0 else 1.0)))
+		if bush_m != null and (i % 2 == 0):
+			var b_sc := Vector3(0.88 + float(i % 3) * 0.12, 0.84 + float(i % 2) * 0.18, 0.92)
+			_add_mesh(root, bush_m, mat_hedge1 if (i % 4 == 0) else mat_hedge2, Vector3(0.22, 0.0, zp), Vector3(0.0, float(i) * 1.35, 0.0), b_sc)
+			var fm := make_toon_mat(flower_cols[i % flower_cols.size()], 0.48, 0.0, Color.BLACK, 0.0, 0.35)
+			_add_mesh(root, make_sphere(0.11, 8, 6), fm, Vector3(0.42, 0.55, zp + 0.18))
+		elif rock_m != null:
+			_add_mesh(root, rock_m, mat_rock, Vector3(0.18, 0.0, zp), Vector3(0.0, float(i) * 1.9, 0.0), Vector3(0.68, 0.62, 0.68))
 	return root
 
 static func build_magic_leaf_cover() -> Node3D:
@@ -1214,7 +1297,7 @@ static func build_wooden_dock(width: float, depth: float) -> Node3D:
 	var root := Node3D.new()
 	root.name = "DermagaKayu"
 	var mat_wood := make_mat(Color(0.58, 0.38, 0.20), 0.82)
-	var mat_plank := make_mat(Color(0.68, 0.46, 0.26), 0.78)
+	var mat_plank := make_tex_mat("res://assets/textures/wood_plank_albedo.png", "res://assets/textures/wood_plank_normal.png", Color(1.04, 0.98, 0.90), Vector3(3.0, 1.0, 1.0), 0.80)
 	var mat_cap := make_mat(Color(0.95, 0.78, 0.24), 0.40, 0.25)
 
 	var deck := BoxMesh.new()
@@ -1256,15 +1339,23 @@ static func build_lotus_bud() -> Dictionary:
 	base.height = 0.14
 	_add_mesh(root, base, mat_leaf, Vector3(0.0, 0.07, 0.0))
 
+	# Glowing golden lotus heart inside the cupped sculpted petals
+	var mat_core := make_mat(Color(1.0, 0.88, 0.24), 0.30, 0.1, Color(1.0, 0.82, 0.18), 0.55)
+	_add_mesh(root, make_sphere(0.24, 12, 10), mat_core, Vector3(0.0, 0.32, 0.0))
+
 	var petals: Array[Node3D] = []
-	var petal_m := make_sphere(0.38, 12, 10)
+	var petal_glb := load_glb_mesh("res://assets/models/lotus_petal.glb")
+	var petal_m: Mesh = petal_glb if petal_glb != null else make_sphere(0.38, 12, 10)
 	for i in range(6):
 		var ang := float(i) * TAU / 6.0
 		var piv := Node3D.new()
-		piv.position = Vector3(cos(ang) * 0.22, 0.18, sin(ang) * 0.22)
-		piv.rotation.y = -ang
+		piv.position = Vector3(cos(ang) * 0.24, 0.14, sin(ang) * 0.24)
+		piv.rotation.y = -ang + PI * 0.5
 		root.add_child(piv)
-		_add_mesh(piv, petal_m, mat_pink, Vector3(0.18, 0.44, 0.0), Vector3(0.0, 0.0, 0.35), Vector3(0.65, 1.45, 0.85))
+		if petal_glb != null:
+			_add_mesh(piv, petal_m, mat_pink, Vector3(0.0, 0.0, 0.0), Vector3(-0.22, 0.0, 0.0), Vector3(1.05, 1.05, 1.05))
+		else:
+			_add_mesh(piv, petal_m, mat_pink, Vector3(0.18, 0.44, 0.0), Vector3(0.0, 0.0, 0.35), Vector3(0.65, 1.45, 0.85))
 		petals.append(piv)
 
 	var star := build_star_coin()
@@ -1458,16 +1549,32 @@ static func build_guardian_sunflower() -> Dictionary:
 	var core := make_sphere(0.48, 16, 12)
 	_add_mesh(head, core, mat_center, Vector3.ZERO, Vector3.ZERO, Vector3(1.0, 1.0, 0.55))
 
-	# Cute eyes on the sunflower face (facing +Z toward the player!)
+	# Two lush leaves along stem
+	var leaf_m := load_glb_mesh("res://assets/models/sunflower_petal.glb")
+	if leaf_m != null:
+		_add_mesh(root, leaf_m, mat_stem, Vector3(-0.16, 0.92, 0.0), Vector3(0.0, 0.0, 1.1), Vector3(1.1, 1.1, 1.1))
+		_add_mesh(root, leaf_m, mat_stem, Vector3(0.16, 0.80, 0.0), Vector3(0.0, 0.0, -1.1), Vector3(1.1, 1.1, 1.1))
+
+	# Warm friendly smiling storybook face (cute dark shiny eyes + catchlights + rosy cheeks + smile!)
+	var mat_blush := make_mat(Color(0.96, 0.52, 0.54), 0.72)
 	for side in [-1.0, 1.0]:
-		_add_mesh(head, make_sphere(0.09, 10, 8), mat_white, Vector3(float(side) * 0.16, 0.08, 0.24))
-		_add_mesh(head, make_sphere(0.045, 8, 8), mat_dark, Vector3(float(side) * 0.16, 0.08, 0.31))
+		_add_mesh(head, make_sphere(0.068, 10, 8), mat_dark, Vector3(float(side) * 0.15, 0.07, 0.25))
+		_add_mesh(head, make_sphere(0.026, 8, 6), mat_white, Vector3(float(side) * 0.15 + 0.02, 0.095, 0.305))
+		_add_mesh(head, make_sphere(0.055, 8, 6), mat_blush, Vector3(float(side) * 0.24, -0.04, 0.22), Vector3.ZERO, Vector3(1.25, 0.75, 0.45))
+	var sm := TorusMesh.new()
+	sm.inner_radius = 0.045
+	sm.outer_radius = 0.068
+	_add_mesh(head, sm, mat_dark, Vector3(0.0, -0.06, 0.255), Vector3(PI * 0.5, 0.0, 0.0), Vector3(1.2, 0.65, 0.5))
 
 	var petals: Array[MeshInstance3D] = []
-	var pet_m := make_sphere(0.28, 10, 8)
-	for i in range(10):
-		var ang: float = float(i) * TAU / 10.0
-		var pmi := _add_mesh(head, pet_m, mat_petal_dim, Vector3(cos(ang) * 0.58, sin(ang) * 0.58, -0.04), Vector3.ZERO, Vector3(0.75, 0.75, 0.38))
+	var pet_glb := load_glb_mesh("res://assets/models/sunflower_petal.glb")
+	for i in range(12):
+		var ang: float = float(i) * TAU / 12.0
+		var pmi: MeshInstance3D
+		if pet_glb != null:
+			pmi = _add_mesh(head, pet_glb, mat_petal_dim, Vector3(cos(ang) * 0.42, sin(ang) * 0.42, -0.04), Vector3(0.0, 0.0, ang - PI * 0.5), Vector3(1.05, 1.05, 1.05))
+		else:
+			pmi = _add_mesh(head, make_sphere(0.28, 10, 8), mat_petal_dim, Vector3(cos(ang) * 0.58, sin(ang) * 0.58, -0.04), Vector3.ZERO, Vector3(0.75, 0.75, 0.38))
 		petals.append(pmi)
 
 	return {"root": root, "head": head, "petals": petals, "bloomed": false}
@@ -1483,7 +1590,7 @@ static func build_moss_blocker() -> Node3D:
 	_add_mesh(root, sph, mat_leaf, Vector3(0.48, 0.62, -0.18), Vector3.ZERO, Vector3(0.75, 0.90, 0.75))
 	var badge := Sprite3D.new()
 	badge.texture = load("res://assets/ui/ico_quest_bang.png") if ResourceLoader.exists("res://assets/ui/ico_quest_bang.png") else null
-	badge.pixel_size = 0.012
+	badge.pixel_size = 0.0074
 	badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	badge.position = Vector3(0.0, 2.25, 0.0)
 	root.add_child(badge)
@@ -1591,7 +1698,7 @@ static func build_leaf_bundle() -> Node3D:
 	_add_mesh(root, tie, mat_tie, Vector3(0.0, 0.88, 0.0))
 	var badge := Sprite3D.new()
 	badge.texture = load("res://assets/ui/ico_quest_bang.png") if ResourceLoader.exists("res://assets/ui/ico_quest_bang.png") else null
-	badge.pixel_size = 0.011
+	badge.pixel_size = 0.0072
 	badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	badge.position = Vector3(0.0, 1.85, 0.0)
 	root.add_child(badge)
@@ -1668,7 +1775,7 @@ static func build_sorting_basket(item_type: String) -> Dictionary:
 static func build_wooden_crate(scale_mult: float = 1.0) -> Node3D:
 	var root := Node3D.new()
 	root.add_child(make_contact_shadow(0.82 * scale_mult, 0.38))
-	var mat_wood := make_mat(Color(0.64, 0.42, 0.22), 0.85)
+	var mat_wood := make_tex_mat("res://assets/textures/wood_plank_albedo.png", "res://assets/textures/wood_plank_normal.png", Color(0.94, 0.86, 0.76), Vector3(1.5, 1.5, 1.0), 0.84)
 	var mat_frame := make_mat(Color(0.46, 0.28, 0.14), 0.85)
 	var s: float = 1.25 * scale_mult
 	var core := BoxMesh.new()
@@ -1741,26 +1848,37 @@ static func build_secret_star_chest() -> Dictionary:
 static func build_hollow_tree_backdrop() -> Node3D:
 	var root := Node3D.new()
 	root.name = "HollowTreeBackdrop"
-	var mat_bark := make_mat(Color(0.42, 0.26, 0.14), 0.90)
-	var mat_inner := make_mat(Color(0.56, 0.38, 0.22), 0.84)
-	var mat_canopy := make_mat(Color(0.20, 0.56, 0.26), 0.86)
+	var mat_bark := make_toon_mat(Color(0.44, 0.27, 0.15), 0.90, 0.0, Color.BLACK, 0.0, 0.18)
+	var mat_inner := make_tex_mat("res://assets/textures/wood_plank_albedo.png", "res://assets/textures/wood_plank_normal.png", Color(0.88, 0.76, 0.62), Vector3(2.0, 2.0, 1.0), 0.84)
+	var mat_canopy := make_toon_mat(Color(0.22, 0.58, 0.26), 0.86, 0.0, Color.BLACK, 0.0, 0.22)
+	var trunk_glb := load_glb_mesh("res://assets/models/great_tree_trunk.glb")
+	var canopy_glb := load_glb_mesh("res://assets/models/great_tree_canopy.glb")
 
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 1.65
-	trunk.bottom_radius = 2.35
-	trunk.height = 8.2
 	for side in [-1.0, 1.0]:
 		var sf: float = float(side)
-		_add_mesh(root, trunk, mat_bark, Vector3(sf * 7.6, 3.9, 0.0), Vector3(0.0, 0.0, sf * 0.14))
+		if trunk_glb != null:
+			_add_mesh(root, trunk_glb, mat_bark, Vector3(sf * 7.6, 0.0, 0.0), Vector3(0.0, sf * 0.6, sf * 0.06), Vector3(0.76, 0.96, 0.76))
+		else:
+			var trunk := CylinderMesh.new()
+			trunk.top_radius = 1.65
+			trunk.bottom_radius = 2.35
+			trunk.height = 8.2
+			_add_mesh(root, trunk, mat_bark, Vector3(sf * 7.6, 3.9, 0.0), Vector3(0.0, 0.0, sf * 0.14))
 		var beam := BoxMesh.new()
 		beam.size = Vector3(0.55, 6.2, 0.55)
 		_add_mesh(root, beam, mat_inner, Vector3(sf * 5.6, 3.0, 0.6))
-		_add_mesh(root, make_sphere(2.8, 16, 12), mat_canopy, Vector3(sf * 6.8, 7.8, -0.4), Vector3.ZERO, Vector3(1.25, 0.82, 1.0))
+		if canopy_glb != null:
+			_add_mesh(root, canopy_glb, mat_canopy, Vector3(sf * 6.8, 7.2, -0.4), Vector3(0.0, sf * 0.9, 0.0), Vector3(0.82, 0.72, 0.76))
+		else:
+			_add_mesh(root, make_sphere(2.8, 16, 12), mat_canopy, Vector3(sf * 6.8, 7.8, -0.4), Vector3.ZERO, Vector3(1.25, 0.82, 1.0))
 
 	var top_beam := BoxMesh.new()
 	top_beam.size = Vector3(14.8, 0.95, 1.25)
-	_add_mesh(root, top_beam, mat_bark, Vector3(0.0, 6.4, -0.2))
-	_add_mesh(root, make_sphere(3.2, 16, 12), mat_canopy, Vector3(0.0, 8.3, -0.6), Vector3.ZERO, Vector3(1.65, 0.72, 1.0))
+	_add_mesh(root, top_beam, mat_inner, Vector3(0.0, 6.4, -0.2))
+	if canopy_glb != null:
+		_add_mesh(root, canopy_glb, mat_canopy, Vector3(0.0, 7.6, -0.6), Vector3(0.0, 0.4, 0.0), Vector3(1.05, 0.66, 0.78))
+	else:
+		_add_mesh(root, make_sphere(3.2, 16, 12), mat_canopy, Vector3(0.0, 8.3, -0.6), Vector3.ZERO, Vector3(1.65, 0.72, 1.0))
 	return root
 
 # ============================================================================
@@ -1776,25 +1894,27 @@ static func build_great_tree() -> Dictionary:
 	var mat_heart_dim := make_mat(Color(0.55, 0.62, 0.78), 0.45)
 	var mat_gold := make_mat(Color(1.0, 0.86, 0.22), 0.20, 0.15, Color(1.0, 0.82, 0.16), 0.85)
 
-	# Massive ancient trunk + spreading roots (framed cleanly below HUD!)
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 1.75
-	trunk.bottom_radius = 2.65
-	trunk.height = 5.4
-	_add_mesh(root, trunk, mat_bark, Vector3(0.0, 2.6, 0.0))
+	# Sculpted Ancient Gnarled Trunk with Flared Buttress Roots & Organic Boughs!
+	var trunk_glb := load_glb_mesh("res://assets/models/great_tree_trunk.glb")
+	if trunk_glb != null:
+		_add_mesh(root, trunk_glb, mat_bark, Vector3.ZERO)
+	else:
+		var trunk := CylinderMesh.new()
+		trunk.top_radius = 1.75
+		trunk.bottom_radius = 2.65
+		trunk.height = 5.4
+		_add_mesh(root, trunk, mat_bark, Vector3(0.0, 2.6, 0.0))
 
-	var root_m := CylinderMesh.new()
-	root_m.top_radius = 0.42
-	root_m.bottom_radius = 0.72
-	root_m.height = 3.2
-	for i in range(5):
-		var ang: float = -1.2 + float(i) * 0.6
-		_add_mesh(root, root_m, mat_bark, Vector3(sin(ang) * 2.5, 0.55, cos(ang) * 2.2), Vector3(0.95, ang, 0.0))
+	# Glowing Crystal Heart Emblem framed by golden ring in the center of the trunk
+	var heart_frame := TorusMesh.new()
+	heart_frame.inner_radius = 0.56
+	heart_frame.outer_radius = 0.72
+	_add_mesh(root, heart_frame, mat_gold, Vector3(0.0, 2.45, 2.02), Vector3(PI * 0.5, 0.0, 0.0))
+	var heart_orb := _add_mesh(root, make_sphere(0.54, 16, 12), mat_heart_dim, Vector3(0.0, 2.45, 2.05), Vector3.ZERO, Vector3(1.0, 1.08, 0.55))
 
-	# Glowing Heart Emblem in the center of the trunk
-	var heart_orb := _add_mesh(root, make_sphere(0.62, 16, 12), mat_heart_dim, Vector3(0.0, 2.35, 2.02), Vector3.ZERO, Vector3(1.0, 1.0, 0.55))
-
-	# 3 Distinct Canopy Clusters (Left, Right, Center) + 3 Hanging Branch Lanterns!
+	# 3 Distinct Organic Sculpted Canopy Clusters (Left, Right, Center) + 3 Hanging Branch Lanterns!
+	var canopy_glb := load_glb_mesh("res://assets/models/great_tree_canopy.glb")
+	var flower_glb := load_glb_mesh("res://assets/models/garden_flower.glb")
 	var canopy_left: Array[MeshInstance3D] = []
 	var canopy_right: Array[MeshInstance3D] = []
 	var canopy_center: Array[MeshInstance3D] = []
@@ -1803,24 +1923,33 @@ static func build_great_tree() -> Dictionary:
 	var blossoms_center: Array[MeshInstance3D] = []
 	var lanterns: Array[MeshInstance3D] = []
 
-	var left_pts: Array = [Vector3(-3.6, 4.6, 0.4), Vector3(-2.4, 5.7, -0.2), Vector3(-4.4, 3.8, -0.4)]
-	for p in left_pts:
-		canopy_left.append(_add_mesh(root, make_sphere(1.85, 16, 12), mat_chilly, p, Vector3.ZERO, Vector3(1.18, 0.85, 1.05)))
-		var bl := _add_mesh(root, make_sphere(0.36, 10, 8), mat_gold, p + Vector3(0.0, 0.15, 1.55))
+	var left_pts: Array = [Vector3(-3.4, 4.9, 0.3), Vector3(-2.3, 5.9, -0.2)]
+	for idx_l in range(left_pts.size()):
+		var p: Vector3 = left_pts[idx_l]
+		var cm: Mesh = canopy_glb if canopy_glb != null else make_sphere(1.85, 16, 12)
+		canopy_left.append(_add_mesh(root, cm, mat_chilly, p, Vector3(0.0, float(idx_l) * 1.1, 0.0), Vector3(1.22, 1.08, 1.12)))
+		var bm: Mesh = flower_glb if flower_glb != null else make_sphere(0.36, 10, 8)
+		var bl := _add_mesh(root, bm, mat_gold, p + Vector3(0.0, 0.15, 1.55), Vector3(PI * 0.4, 0.0, 0.0), Vector3(1.5, 1.5, 1.5))
 		bl.visible = false
 		blossoms_left.append(bl)
 
-	var right_pts: Array = [Vector3(3.6, 4.6, 0.4), Vector3(2.4, 5.7, -0.2), Vector3(4.4, 3.8, -0.4)]
-	for p in right_pts:
-		canopy_right.append(_add_mesh(root, make_sphere(1.85, 16, 12), mat_chilly, p, Vector3.ZERO, Vector3(1.18, 0.85, 1.05)))
-		var bl := _add_mesh(root, make_sphere(0.36, 10, 8), mat_gold, p + Vector3(0.0, 0.15, 1.55))
+	var right_pts: Array = [Vector3(3.4, 4.9, 0.3), Vector3(2.3, 5.9, -0.2)]
+	for idx_r in range(right_pts.size()):
+		var p: Vector3 = right_pts[idx_r]
+		var cm: Mesh = canopy_glb if canopy_glb != null else make_sphere(1.85, 16, 12)
+		canopy_right.append(_add_mesh(root, cm, mat_chilly, p, Vector3(0.0, float(idx_r) * 1.3 + 0.6, 0.0), Vector3(1.22, 1.08, 1.12)))
+		var bm: Mesh = flower_glb if flower_glb != null else make_sphere(0.36, 10, 8)
+		var bl := _add_mesh(root, bm, mat_gold, p + Vector3(0.0, 0.15, 1.55), Vector3(PI * 0.4, 0.0, 0.0), Vector3(1.5, 1.5, 1.5))
 		bl.visible = false
 		blossoms_right.append(bl)
 
-	var center_pts: Array = [Vector3(0.0, 6.2, 0.1), Vector3(-1.3, 5.4, 0.8), Vector3(1.3, 5.4, 0.8), Vector3(0.0, 5.0, -0.8)]
-	for p in center_pts:
-		canopy_center.append(_add_mesh(root, make_sphere(1.95, 16, 12), mat_chilly, p, Vector3.ZERO, Vector3(1.22, 0.86, 1.05)))
-		var bl := _add_mesh(root, make_sphere(0.40, 10, 8), mat_gold, p + Vector3(0.0, 0.10, 1.65))
+	var center_pts: Array = [Vector3(0.0, 6.3, 0.15), Vector3(-1.1, 5.6, 0.75), Vector3(1.1, 5.6, 0.75)]
+	for idx_c in range(center_pts.size()):
+		var p: Vector3 = center_pts[idx_c]
+		var cm: Mesh = canopy_glb if canopy_glb != null else make_sphere(1.95, 16, 12)
+		canopy_center.append(_add_mesh(root, cm, mat_chilly, p, Vector3(0.0, float(idx_c) * 0.9, 0.0), Vector3(1.30, 1.12, 1.15)))
+		var bm: Mesh = flower_glb if flower_glb != null else make_sphere(0.40, 10, 8)
+		var bl := _add_mesh(root, bm, mat_gold, p + Vector3(0.0, 0.10, 1.65), Vector3(PI * 0.4, 0.0, 0.0), Vector3(1.6, 1.6, 1.6))
 		bl.visible = false
 		blossoms_center.append(bl)
 
@@ -1866,18 +1995,35 @@ static func build_warmth_crystal_pillar() -> Dictionary:
 static func build_frost_mist_cloud() -> Node3D:
 	var root := Node3D.new()
 	root.name = "KabutDingin"
-	var mat_mist := make_mat(Color(0.56, 0.44, 0.86, 0.86), 0.55, 0.0, Color(0.36, 0.26, 0.68), 0.32)
-	mat_mist.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var sph := make_sphere(0.70, 14, 10)
-	_add_mesh(root, sph, mat_mist, Vector3(0.0, 1.05, 0.0), Vector3.ZERO, Vector3(1.45, 1.10, 1.35))
-	_add_mesh(root, sph, mat_mist, Vector3(-0.58, 0.88, 0.25), Vector3.ZERO, Vector3(0.88, 0.82, 0.88))
-	_add_mesh(root, sph, mat_mist, Vector3(0.58, 0.92, -0.20), Vector3.ZERO, Vector3(0.88, 0.85, 0.88))
+	var mat_mist := make_toon_mat(Color(0.46, 0.34, 0.78), 0.42, 0.08, Color(0.32, 0.22, 0.66), 0.38, 0.48)
+	var mist_glb := load_glb_mesh("res://assets/models/shadow_mist.glb")
+	if mist_glb != null:
+		_add_mesh(root, mist_glb, mat_mist, Vector3(0.0, 0.05, 0.0), Vector3.ZERO, Vector3(1.25, 1.25, 1.25))
+	else:
+		var sph := make_sphere(0.70, 14, 10)
+		_add_mesh(root, sph, mat_mist, Vector3(0.0, 1.05, 0.0), Vector3.ZERO, Vector3(1.35, 1.05, 1.25))
 	var badge := Sprite3D.new()
 	badge.texture = load("res://assets/ui/ico_quest_bang.png") if ResourceLoader.exists("res://assets/ui/ico_quest_bang.png") else null
-	badge.pixel_size = 0.012
+	badge.pixel_size = 0.0068
 	badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	badge.position = Vector3(0.0, 2.35, 0.0)
+	badge.position = Vector3(0.0, 2.05, 0.0)
 	root.add_child(badge)
+	return root
+
+static func build_lotus_water_basin() -> Node3D:
+	var root := Node3D.new()
+	root.name = "KolamMiniTeratai"
+	var mat_stone := make_toon_mat(Color(0.84, 0.78, 0.66), 0.85, 0.0, Color.BLACK, 0.0, 0.20)
+	var mat_water := make_toon_mat(Color(0.24, 0.72, 0.94), 0.20, 0.0, Color(0.14, 0.52, 0.74), 0.18, 0.35)
+	var rim := TorusMesh.new()
+	rim.inner_radius = 1.05
+	rim.outer_radius = 1.32
+	_add_mesh(root, rim, mat_stone, Vector3(0.0, 0.16, 0.0), Vector3.ZERO, Vector3(1.0, 0.65, 1.0))
+	var pool := CylinderMesh.new()
+	pool.top_radius = 1.12
+	pool.bottom_radius = 1.12
+	pool.height = 0.16
+	_add_mesh(root, pool, mat_water, Vector3(0.0, 0.09, 0.0))
 	return root
 
 static func build_root_vine_mesh(length: float) -> Dictionary:

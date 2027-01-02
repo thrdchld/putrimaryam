@@ -89,7 +89,7 @@ func _build_book_spread() -> void:
 	_book_root.add_child(center)
 
 	_book_frame = PanelContainer.new()
-	_book_frame.custom_minimum_size = Vector2(960.0, 520.0)
+	_book_frame.custom_minimum_size = Vector2(1080.0, 590.0)
 	_book_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var cover_sb := StyleBoxFlat.new()
 	cover_sb.bg_color = Color(0.36, 0.20, 0.12)
@@ -132,19 +132,19 @@ func _build_book_spread() -> void:
 
 	_book_chapter_lbl = Label.new()
 	_book_chapter_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_book_chapter_lbl.add_theme_font_size_override("font_size", 22)
+	_book_chapter_lbl.add_theme_font_size_override("font_size", 24)
 	_book_chapter_lbl.add_theme_color_override("font_color", Color(0.46, 0.24, 0.14))
 	left_v.add_child(_book_chapter_lbl)
 
 	_book_img = TextureRect.new()
-	_book_img.custom_minimum_size = Vector2(390.0, 260.0)
+	_book_img.custom_minimum_size = Vector2(455.0, 320.0)
 	_book_img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_book_img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	left_v.add_child(_book_img)
 
 	_book_page_lbl = Label.new()
 	_book_page_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_book_page_lbl.add_theme_font_size_override("font_size", 16)
+	_book_page_lbl.add_theme_font_size_override("font_size", 20)
 	_book_page_lbl.add_theme_color_override("font_color", Color(0.52, 0.40, 0.28))
 	left_v.add_child(_book_page_lbl)
 
@@ -178,15 +178,16 @@ func _build_book_spread() -> void:
 
 	_book_heading_lbl = Label.new()
 	_book_heading_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_book_heading_lbl.add_theme_font_size_override("font_size", 28)
+	_book_heading_lbl.add_theme_font_size_override("font_size", 34)
 	_book_heading_lbl.add_theme_color_override("font_color", Color(0.56, 0.16, 0.34))
 	right_v.add_child(_book_heading_lbl)
 
 	_book_body_lbl = Label.new()
 	_book_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_book_body_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_book_body_lbl.add_theme_font_size_override("font_size", 23)
-	_book_body_lbl.add_theme_color_override("font_color", Color(0.20, 0.15, 0.12))
+	_book_body_lbl.add_theme_font_size_override("font_size", 30)
+	_book_body_lbl.add_theme_constant_override("line_spacing", 8)
+	_book_body_lbl.add_theme_color_override("font_color", Color(0.18, 0.13, 0.10))
 	right_v.add_child(_book_body_lbl)
 
 	var btn_row := HBoxContainer.new()
@@ -194,7 +195,12 @@ func _build_book_spread() -> void:
 	btn_row.add_theme_constant_override("separation", 12)
 	right_v.add_child(btn_row)
 
-	_book_replay_btn = _make_book_pill_btn("Ulangi Suara", Color(0.18, 0.54, 0.72))
+	_book_replay_btn = _make_book_pill_btn("Suara", Color(0.18, 0.54, 0.72))
+	_book_replay_btn.custom_minimum_size = Vector2(176, 62)
+	_book_replay_btn.add_theme_constant_override("h_separation", 8)
+	if ResourceLoader.exists("res://assets/ui/ico_sound_on.png"):
+		_book_replay_btn.icon = load("res://assets/ui/ico_sound_on.png")
+		_book_replay_btn.expand_icon = true
 	_book_replay_btn.pressed.connect(_on_replay_narration)
 	btn_row.add_child(_book_replay_btn)
 
@@ -203,7 +209,12 @@ func _build_book_spread() -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn_row.add_child(spacer)
 
-	_book_cta_btn = _make_book_pill_btn("Balik Halaman >", Color(0.92, 0.44, 0.08))
+	_book_cta_btn = _make_book_pill_btn("Lanjut", Color(0.92, 0.44, 0.08))
+	_book_cta_btn.custom_minimum_size = Vector2(204, 62)
+	_book_cta_btn.add_theme_constant_override("h_separation", 8)
+	if ResourceLoader.exists("res://assets/ui/ico_play.png"):
+		_book_cta_btn.icon = load("res://assets/ui/ico_play.png")
+		_book_cta_btn.expand_icon = true
 	_book_cta_btn.pressed.connect(_on_book_tap)
 	btn_row.add_child(_book_cta_btn)
 
@@ -212,7 +223,7 @@ func _make_book_pill_btn(label_text: String, bg: Color) -> Button:
 	b.text = label_text
 	b.focus_mode = Control.FOCUS_NONE
 	b.mouse_filter = Control.MOUSE_FILTER_STOP
-	b.add_theme_font_size_override("font_size", 19)
+	b.add_theme_font_size_override("font_size", 26)
 	b.add_theme_color_override("font_color", Color.WHITE)
 	var n := StyleBoxFlat.new()
 	n.bg_color = bg
@@ -241,7 +252,7 @@ func _build_dialogue_box() -> void:
 	_dlg_panel.anchor_right = 0.92
 	_dlg_panel.anchor_top = 1.0
 	_dlg_panel.anchor_bottom = 1.0
-	_dlg_panel.offset_top = -194.0
+	_dlg_panel.offset_top = -224.0
 	_dlg_panel.offset_bottom = -20.0
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.99, 0.96, 0.89, 0.97)
@@ -260,7 +271,7 @@ func _build_dialogue_box() -> void:
 	_dlg_panel.add_child(hbox)
 
 	_dlg_portrait = TextureRect.new()
-	_dlg_portrait.custom_minimum_size = Vector2(138.0, 138.0)
+	_dlg_portrait.custom_minimum_size = Vector2(156.0, 156.0)
 	_dlg_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_dlg_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	hbox.add_child(_dlg_portrait)
@@ -271,7 +282,7 @@ func _build_dialogue_box() -> void:
 	hbox.add_child(col)
 
 	_dlg_speaker_lbl = Label.new()
-	_dlg_speaker_lbl.add_theme_font_size_override("font_size", 22)
+	_dlg_speaker_lbl.add_theme_font_size_override("font_size", 28)
 	_dlg_speaker_lbl.add_theme_color_override("font_color", Color(0.84, 0.24, 0.48))
 	col.add_child(_dlg_speaker_lbl)
 
@@ -280,14 +291,14 @@ func _build_dialogue_box() -> void:
 	_dlg_text.fit_content = false
 	_dlg_text.scroll_active = false
 	_dlg_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_dlg_text.add_theme_font_size_override("normal_font_size", 24)
+	_dlg_text.add_theme_font_size_override("normal_font_size", 29)
 	_dlg_text.add_theme_color_override("default_color", Color(0.18, 0.14, 0.12))
 	col.add_child(_dlg_text)
 
 	_dlg_next_lbl = Label.new()
 	_dlg_next_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_dlg_next_lbl.text = "Ketuk layar untuk lanjut >>"
-	_dlg_next_lbl.add_theme_font_size_override("font_size", 16)
+	_dlg_next_lbl.text = "Ketuk layar untuk lanjut"
+	_dlg_next_lbl.add_theme_font_size_override("font_size", 20)
 	_dlg_next_lbl.add_theme_color_override("font_color", Color(0.62, 0.36, 0.12))
 	col.add_child(_dlg_next_lbl)
 
@@ -315,7 +326,7 @@ func _render_book_page() -> void:
 	_book_body_lbl.text = str(pg.get("body", ""))
 	_book_page_lbl.text = "Halaman %d dari %d" % [_book_page_idx + 1, _book_pages.size()]
 	var is_last := (_book_page_idx == _book_pages.size() - 1)
-	_book_cta_btn.text = "Ayo Main! >" if is_last else "Balik Halaman >"
+	_book_cta_btn.text = "Ayo Main!" if is_last else "Lanjut"
 	var nar_path: String = str(pg.get("narration", ""))
 	_book_replay_btn.visible = (nar_path != "")
 	_play_current_book_narration()
